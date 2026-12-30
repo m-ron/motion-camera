@@ -1,0 +1,2371 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>MotionAnalyzer（カメラ）</title>
+<style>
+  /* Motion Analyzer（Wiiリモコン版）と同様の画面構成・操作性 */
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic UI","Yu Gothic","Noto Sans JP",sans-serif;
+    margin:0;padding:8px 8px 8px 0;background:#f7f7f5;color:#222;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px));
+  }
+  h1{font-size:18px;margin:4px 0}
+  button{font-size:16px;padding:10px 22px;border-radius:8px;border:1px solid #888;background:#fff;cursor:pointer;color:#222}
+  button.on{background:#c0392b;color:#fff;border-color:#c0392b}
+  button.primary{background:#2563eb;color:#fff;border-color:#2563eb;font-weight:bold}
+  button:disabled{opacity:.45;cursor:default}
+  canvas{background:#fff;border:1px solid #bbb;border-radius:8px;display:block}
+  .box{padding:8px 12px;border-radius:8px;background:#fff;border:1px solid #ccc}
+  label{font-size:14px}
+  input[type=number]{width:64px;font-size:15px;padding:4px}
+  .note{font-size:13px;color:#555;line-height:1.6}
+
+  /* ---------- 画面1: 準備画面（左にボタン類、右にカメラ映像） ---------- */
+  #prepFlex{display:flex;gap:10px;align-items:stretch}
+  #prepControls{flex:0 0 212px;display:flex;flex-direction:column;gap:5px;font-size:13px;
+    max-height:calc(100dvh - 16px);overflow-y:auto;padding-right:2px}
+  #prepControls .box{padding:6px 8px;flex:none}
+  #prepControls button{width:100%;font-size:13px;padding:6px 4px;border-radius:6px}
+  #prepControls #oneCartBtn,#prepControls #twoCartsBtn{width:calc(50% - 3px)}
+  #prepControls #ready{font-size:15px;padding:9px 4px}
+  #prepControls .btnrow{display:flex;gap:6px}
+  #prepControls .btnrow button{flex:1}
+  .tapBtn{display:flex;align-items:center;justify-content:center;gap:7px}
+  .tapBtn.active{outline:3px solid #2563eb;outline-offset:-1px;font-weight:bold;background:#eaf1fe}
+  .swatch{width:18px;height:18px;border-radius:5px;border:2px solid #bbb;flex:none;
+    background:repeating-conic-gradient(#bbb 0 25%,#eee 0 50%) 0 0/10px 10px}
+  .shapeBtn{padding:6px 14px;font-size:14px}
+  .shapeBtn.active{background:#2563eb;color:#fff;border-color:#2563eb;font-weight:bold}
+  #prepControls .shapeBtn{width:auto;flex:1}
+  #status{line-height:1.55}
+  #status.ok{border-color:#3a3;background:#eef7ee}
+  #status.ng{border-color:#c33;background:#fbeeee}
+  #status.warn{border-color:#d9a400;background:#fff8e1}
+  #trackStatus{line-height:1.6;font-variant-numeric:tabular-nums}
+  .dot{width:10px;height:10px;border-radius:50%;display:inline-block;vertical-align:-1px;margin-right:4px}
+  .dot1{background:#dc2626}.dot2{background:#2563eb}
+  #hueTol{width:100%;margin:2px 0 0;display:block}
+  .portrait-hint{display:none}
+  @media (orientation:portrait) and (max-width:760px){
+    .portrait-hint{display:block;background:#fff8e1;border:1px solid #d9a400;border-radius:8px;
+      padding:8px 12px;font-size:13px;margin:0 0 8px 8px;line-height:1.6}
+  }
+
+  #camWrap{flex:1 1 auto;min-width:0;margin:0}
+  #camLabel{font-size:14px;margin:2px 0 4px}
+  #camBox{position:relative;background:#05080b;border:1px solid #bbb;border-radius:8px;overflow:hidden;
+    height:calc(100dvh - 48px);min-height:300px;touch-action:manipulation}
+  #camBox video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05080b}
+  #camBox canvas.overlay{position:absolute;inset:0;width:100%;height:100%;background:transparent;border:0;border-radius:0}
+  .cam-placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:12px;color:#cfe0ec;text-align:center;padding:20px}
+  .cam-placeholder svg{width:52px;height:52px;opacity:.85}
+  .cam-placeholder p{margin:0;font-size:14px;line-height:1.7;max-width:36em}
+  .cam-placeholder .small{font-size:12.5px;color:#8fa8ba}
+  .cam-hud{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+  .hud-chip{background:rgba(5,12,18,.72);color:#eaf3fa;border-radius:999px;padding:5px 12px;
+    font-size:13px;font-weight:600;display:none;align-items:center;gap:7px}
+  .hud-chip.show{display:inline-flex}
+  .rec-dot{width:10px;height:10px;border-radius:50%;background:#ff4540;animation:blink 1s steps(2,start) infinite}
+  @keyframes blink{to{visibility:hidden}}
+  @media (prefers-reduced-motion:reduce){.rec-dot{animation:none}}
+
+  /* ---------- 画面2・3: 測定画面／再生画面（左に操作ボタン、右にグラフ） ---------- */
+  #measure{display:none;max-width:none;margin:0}
+  #measureFlex{display:flex;gap:10px;align-items:stretch}
+  #controls{flex:0 0 158px;display:flex;flex-direction:column;gap:8px}
+  #controls button{width:100%;padding:10px 4px;font-size:15px;border-radius:6px}
+  #phaseReady,#phaseDone{display:flex;flex-direction:column;gap:8px}
+  #phaseDone[style*="none"],#phaseReady[style*="none"]{display:none}
+  #controls .group{border:1px solid #bbb;border-radius:6px;padding:5px;background:#fff}
+  #controls .checks{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;padding:2px 2px 5px}
+  #controls .checks label{display:flex;align-items:center;gap:2px;cursor:pointer;font-size:12px}
+  #donePlane .checks{padding:5px 2px 2px}
+  #btnYoko{background:#e9e4f5}
+  #btnX{background:#f6c9c9}
+  #btnV{background:#fdf3a7}
+  #btnA{background:#b9f0c9}
+  #doneLine,#donePlane{display:flex;flex-direction:column;gap:8px}
+  #btnXY{background:#e9e4f5}
+  #btnDisp{background:#f6c9c9}
+  #btnVel2{background:#fdf3a7}
+  #btnAcc2{background:#b9f0c9}
+  #planeWrap{display:none}
+  #graphPlane{width:100%;background:#fff;border:1px solid #bbb;border-radius:0;
+    height:calc(100dvh - 112px);min-height:300px}
+  #controls button.active{outline:3px solid #2563eb;outline-offset:-1px;font-weight:bold}
+  #controls .axisRow{display:flex;align-items:center;gap:4px;margin-top:5px}
+  #controls .axisRow:first-child{margin-top:0}
+  #controls .axisRow span{flex:0 0 58px;font-size:12px;white-space:nowrap}
+  #controls .axisRow button{flex:1;font-size:12px;padding:6px 1px;white-space:nowrap}
+  #controls .axisRow button.active{background:#dbeafe}
+  #graphArea{flex:1 1 auto;min-width:0;position:relative}
+  #cartLane{width:100%;height:72px;background:#fff;border:1px solid #bbb;border-radius:0}
+  #normalWrap{display:none;position:relative}
+  #cartLaneV{position:absolute;left:0;top:-80px;width:76px;min-width:76px;max-width:76px;
+    height:calc(100dvh - 16px);min-height:320px;z-index:2;background:#fff;border:1px solid #bbb;border-radius:0}
+  #graph{width:100%;background:#fff;border:1px solid #bbb;border-radius:0}
+  #graphYoko{height:calc(100dvh - 160px);min-height:320px}
+  #graphN{margin-left:84px;width:calc(100% - 84px);background:#fff;border:1px solid #bbb;border-radius:0;
+    height:calc(100dvh - 160px);min-height:320px}
+  #graphArea.normalMode #bottomControls,#graphArea.normalMode #playControls,#graphArea.normalMode .axisNote{margin-left:84px}
+  .axisNote{display:flex;justify-content:space-between;font-size:13px;color:#555;margin-top:4px;gap:10px;flex-wrap:wrap}
+  #bottomControls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:14px}
+  #playControls{margin-top:0 !important}
+  #playControls button{padding:8px 14px}
+  #btnPlay{padding:8px 20px;font-weight:bold}
+  #measureInfo{font-size:15px;color:#444;line-height:1.6}
+  #speed{width:min(220px,36vw);vertical-align:middle}
+  #smooth{width:min(150px,30vw);vertical-align:middle}
+
+  @media (max-width:760px){
+    #controls{flex-basis:118px}
+    #controls button{font-size:13px;padding:8px 2px}
+    #controls #donePlane button{font-size:12px;padding:8px 1px}
+    #controls .axisRow{flex-wrap:wrap}
+    #controls .axisRow span{flex:1 0 100%}
+    #controls .axisRow button{padding:6px 1px}
+    #measureInfo{font-size:13px}
+    #cartLaneV{width:60px;min-width:60px;max-width:60px}
+    #graphN{margin-left:66px;width:calc(100% - 66px)}
+    #graphArea.normalMode #bottomControls,#graphArea.normalMode #playControls,#graphArea.normalMode .axisNote{margin-left:66px}
+    .axisNote{font-size:12px}
+    #playControls button{padding:8px 10px}
+    #btnPlay{padding:8px 14px}
+  }
+  @media (orientation:portrait) and (max-width:760px){
+    #prepFlex{flex-direction:column}
+    #camWrap{order:1}
+    #camBox{height:auto;aspect-ratio:16/9;min-height:0}
+    #prepControls{order:2;flex:none;max-height:none;overflow:visible}
+  }
+  @media (max-height:560px){
+    #controls{gap:5px}
+    #phaseReady,#phaseDone,#doneLine,#donePlane{gap:5px}
+    #controls button{padding:6px 2px;font-size:13px}
+    #controls .axisRow button{padding:4px 1px;font-size:12px}
+    #controls .checks{padding-bottom:3px}
+    #magGroup{line-height:1.5 !important;font-size:13px !important}
+    #measureInfo{font-size:13px}
+  }
+  @media (orientation:landscape) and (max-width:900px){
+    #prepControls{flex-basis:186px}
+  }
+</style>
+</head>
+<body>
+
+<div class="portrait-hint">横向きにすると、台車の移動範囲を画面いっぱいに写せて測りやすくなります。</div>
+
+<!-- ===== 画面1: 準備画面 ===== -->
+<div id="prep">
+<div id="prepFlex">
+<div id="prepControls">
+<h1 style="font-size:14px;margin:2px 0;white-space:nowrap">MotionAnalyzer（カメラ）</h1>
+<button id="ready" class="primary">準備完了</button>
+<div class="btnrow">
+<button id="camToggle">カメラを開始</button>
+<button id="camSwitch" disabled>前面／背面切替</button>
+</div>
+<button id="mirrorBtn" aria-pressed="false">カメラ左右反転　OFF</button>
+<div class="box">運動の種類<br>
+<div class="btnrow">
+<button id="motionLineBtn" class="primary" style="font-size:12px;padding:5px 2px">直線上の運動</button>
+<button id="motionPlaneBtn" style="font-size:12px;padding:5px 2px">平面上の運動</button>
+</div>
+<div id="motionNote" style="margin-top:5px;line-height:1.55">横方向の位置xだけを記録します。</div>
+</div>
+<div class="box">
+<button id="oneCartBtn" class="primary" style="font-size:12px;padding:5px 6px">力学台車１台</button><button id="twoCartsBtn" style="font-size:12px;padding:5px 6px">力学台車２台</button>
+</div>
+<div class="box">シールの色を覚えさせる<br>
+<button id="pick1" class="tapBtn active"><span class="swatch" id="swatch1"></span><span><span class="dot dot1"></span>台車1の色</span></button>
+<button id="pick2" class="tapBtn" style="display:none;margin-top:6px"><span class="swatch" id="swatch2"></span><span><span class="dot dot2"></span>台車2の色</span></button>
+<div id="tapHint" style="margin-top:5px;line-height:1.55">映像の中の台車1のシールをタップしてください</div>
+<label style="display:block;margin-top:6px">色の許容範囲 <span id="hueTolVal">±20°</span>
+<input type="range" id="hueTol" min="8" max="40" step="1" value="20"></label>
+</div>
+<div class="box">較正（長さの目盛り）<br>
+<button id="pickCalib" class="tapBtn">較正点をタップ（A→B）</button>
+<label style="display:block;margin-top:6px;line-height:1.7">A–B間の距離
+<input type="number" id="calibDist" value="1.00" min="0.01" step="0.01" inputmode="decimal"> m</label>
+<div id="calibState" style="line-height:1.55">Aが原点（0 m）、Bの方向が正の向きです。</div>
+</div>
+<div class="box" id="shapeBox">物体の形状<br>
+<div class="btnrow">
+<button class="shapeBtn active" data-shape="cart" style="font-size:13px;padding:5px 12px">台車</button><button class="shapeBtn" data-shape="weight" style="font-size:13px;padding:5px 12px">おもり</button>
+</div>
+</div>
+<button id="csvLoad">CSVデータの読み込み</button>
+<input id="csvFile" type="file" accept=".csv,text/csv" style="display:none">
+<button id="demoBtn">デモデータで試す</button>
+<div id="trackStatus" class="box">カメラ未起動</div>
+<div id="status" class="box">まず「カメラを開始」を押し、許可してください。デモデータやCSV読み込みでも再生画面を試せます。</div>
+<p class="note" style="margin:0">シールは直径2〜3 cm、つや消しの鮮やかな色が安定します。移動範囲全体が写るようにカメラを固定し、背景に似た色のものを置かないでください。</p>
+</div>
+<div id="camWrap">
+<div id="camLabel">カメラの見え方</div>
+<div id="camBox">
+<video id="video" playsinline muted></video>
+<canvas class="overlay" id="overlay"></canvas>
+<div class="cam-placeholder" id="camPlaceholder">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+<p>カメラ映像がここに表示されます。<br>台車に色シールを貼り、移動範囲全体が写るように置いてください。</p>
+<button type="button" class="primary" id="camStartBtn3" style="font-size:15px;padding:9px 22px">カメラを開始</button>
+<p class="small">カメラの許可が表示されない場合は、公開リンクをブラウザで直接開くか、HTMLファイルをChromeなどで直接開いて試してください。</p>
+</div>
+<div class="cam-hud">
+<span class="hud-chip" id="hudTrack"></span>
+<span class="hud-chip" id="hudRec"><span class="rec-dot"></span><span id="hudRecText">記録中 0.0 s</span></span>
+</div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ===== 画面2: 測定画面 ／ 画面3: 再生画面 ===== -->
+<div id="measure">
+<div id="measureFlex">
+<div id="controls">
+<div id="phaseReady">
+<button id="measureBtn" class="primary">測定開始</button>
+<button class="durBtn" data-sec="1">1秒間測定</button>
+<button class="durBtn" data-sec="2">2秒間測定</button>
+<button class="durBtn" data-sec="3">3秒間測定</button>
+<button class="durBtn" data-sec="4">4秒間測定</button>
+<button class="durBtn" data-sec="5">5秒間測定</button>
+</div>
+<div id="phaseStop" style="display:none">
+<button id="stopBtn" class="on">測定終了</button>
+</div>
+<div id="phaseDone" style="display:none">
+<div id="doneLine">
+<button id="btnYoko" class="active">横向き<br>x-tグラフ</button>
+<div class="group">
+<div class="checks"><label><input type="checkbox" id="ovX">上書き</label></div>
+<button id="btnX">x-tグラフ</button>
+</div>
+<div class="group">
+<div class="checks">
+<label><input type="checkbox" id="ovV">上書き</label>
+<label><input type="checkbox" id="vecV">速度ベクトル</label>
+<label><input type="checkbox" id="arrowV">グラフの矢印表現</label>
+</div>
+<button id="btnV">v-tグラフ</button>
+</div>
+<div class="group">
+<div class="checks">
+<label><input type="checkbox" id="ovA">上書き</label>
+<label><input type="checkbox" id="vecA">力ベクトル</label>
+<label><input type="checkbox" id="arrowA">グラフの矢印表現</label>
+</div>
+<button id="btnA">a-tグラフ</button>
+</div>
+</div>
+<div id="donePlane" style="display:none">
+<button id="btnXY" class="active">x-y面</button>
+<div class="group">
+<button id="btnDisp">変位－時間グラフ</button>
+<div class="axisRow"><span>y軸の向き</span><button id="yUpBtn" class="active">上向き</button><button id="yDownBtn">下向き</button></div>
+<div class="axisRow"><span>x軸の向き</span><button id="xUpBtn">上向き</button><button id="xRightBtn" class="active">右向き</button></div>
+<div class="checks">
+<label><input type="checkbox" id="dispVecV">速度ベクトル</label>
+<label><input type="checkbox" id="dispVecA">力ベクトル</label>
+</div>
+</div>
+<button id="btnVel2">速度－時間グラフ</button>
+<button id="btnAcc2">加速度－時間グラフ</button>
+</div>
+<button id="btnErase">グラフ消去</button>
+<button id="csv" disabled style="font-size:13px;padding:6px 4px">CSV出力</button>
+<div class="group" id="magGroup" style="font-size:14px;line-height:1.9">
+グラフの倍率<br>
+<label>v-t <input id="magV" type="number" value="10" min="1" step="1" style="width:56px"></label><br>
+<label>a-t <input id="magA" type="number" value="20" min="1" step="1" style="width:56px"></label>
+</div>
+</div>
+<button id="back">準備画面に戻る</button>
+<div id="measureInfo">測定開始を押すと記録が始まります</div>
+</div>
+<div id="graphArea">
+<canvas id="cartLane"></canvas>
+<div id="yokoWrap">
+<canvas id="graph" class="graphYoko" style="height:calc(100dvh - 160px);min-height:320px;border-top:none"></canvas>
+</div>
+<div id="normalWrap">
+<canvas id="cartLaneV"></canvas>
+<canvas id="graphN"></canvas>
+</div>
+<div id="planeWrap">
+<canvas id="graphPlane"></canvas>
+</div>
+<div class="axisNote">
+<span id="axisNoteL">横軸: 台車の位置（上の台車の真下に同じ瞬間の点が打たれます）</span>
+<span id="axisNoteR">縦軸: 時刻（下向き、秒）</span>
+</div>
+<div id="bottomControls">
+<label id="smoothWrap" style="display:none">平滑化の強さ
+<input id="smooth" type="range" min="0.04" max="0.60" step="0.02" value="0.24">
+<span id="smoothVal">0.24 s</span></label>
+<span id="playInline"></span>
+</div>
+<div id="playControls" style="display:none;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap">
+<button id="btnFirst" title="最初へ">|◀</button>
+<button id="btnStepBack" title="コマ戻し">◀|</button>
+<button id="btnPlay" title="再生／一時停止">▶</button>
+<button id="btnStepFwd" title="コマ送り">|▶</button>
+<button id="btnLast" title="最後へ">▶|</button>
+<label style="margin-left:12px">再生速度
+<input id="speed" type="range" min="0.1" max="2" step="0.1" value="1">
+<span id="speedVal">×1.0</span></label>
+</div>
+</div>
+</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id);};
+
+/* ================= 状態 ================= */
+var twoCarts=false;
+var motionType='line';            // 'line' 直線上の運動 / 'plane' 平面上の運動
+var planeView='xy';               // 平面: 'xy' x-y面 / 'disp' 変位 / 'vel' 速度 / 'acc' 加速度 / 'none' 消去
+var dataSource=null;              // 'measure' / 'demo' / 'csv'
+var shape='cart';                 // 'cart' 台車 / 'weight' おもり（球体）
+var tapMode='color1';             // color1 / color2 / calib
+var targets=[
+  {set:false,h:0,s:0,v:0,rgb:null,pos:null,count:0,trail:[]},
+  {set:false,h:0,s:0,v:0,rgb:null,pos:null,count:0,trail:[]}
+];
+var calib={a:{x:0.18,y:0.5},b:{x:0.82,y:0.5},dist:1.0,next:'a',placed:0};
+var stream=null,facing='environment';
+var mirrorCam=false;              // カメラ映像の左右反転（表示・タップ・追跡すべて反転後の見え方）
+var xAxisUp=false;                // 平面: x軸の向き（false=右向きで横向きx-t、true=上向き。x-y面・vx-t・ax-tには影響しない）
+var yAxisDown=false;              // 平面: y軸の向き（false=上向き、true=下向き）
+var fieldH=null;                  // 測定時のカメラ可視範囲の高さ[m]（y下向き座標の基準）
+function ySign(){return yAxisDown?-1:1;}
+/* y下向きの座標は「可視範囲の高さ - y上向き」で、原点は可視範囲の上端。
+   x-y面・y-tグラフ・現在位置表示で同じ値になるよう、基準の高さをここで一元化する。
+   実測ではカメラ可視範囲の高さ、デモでは模擬した可視範囲の高さ0.836m
+   （開始点y=0.756m、頂点y=0.084m）、CSVではデータ上端を使う。 */
+function visibleHeightRaw(){
+  if(dataSource==='demo')return 0.836;
+  if(fieldH)return fieldH;
+  var f=planeField();
+  if(f&&(dataSource==='measure'||phase!=='done'))return f.yMax;
+  return null;
+}
+function visibleHeight(){
+  var h=visibleHeightRaw();
+  return h!==null?h:planeRange().yMax;
+}
+function yDisplay(y){return yAxisDown?visibleHeight()-y:y;}
+var data=[];                      // {t,x1,x2,y1,y2}（x,yは[m]、見失い中はnull。直線上の運動ではyはnull）
+var measuring=false,recStart=0,durationLimit=null,measureDuration=null,elapsed=0;
+var phase='ready';                // ready（測定前）/ measuring（測定中）/ done（再生）
+var mode='yoko';                  // 'yoko' 横向きx-t / 'normal' 通常の向き
+var displayed=new Set(['x']);     // 通常向きで表示中のグラフ x/v/a
+var smoothWin=0.24;               // 平滑化の窓の幅[s]（vはこの幅、aは+0.06s）
+var replaying=false,replayCut=0,playSpeed=1,lastFrameT=null;
+var curveShown=true,curveTimer=null;
+var isDemo=false;
+var seriesCache=null,seriesKey='';
+var lastProcess=0;
+
+var CART_COLORS=['#dc2626','#2563eb'];
+var CART_DARK=['#7f1d1d','#1e3a8a'];
+var KIND_COLORS={x:['#dc2626','#2563eb'],v:['#d97706','#9333ea'],a:['#16a34a','#0d9488']};
+function cartCount(){return twoCarts?2:1;}
+
+var video=$('video'),overlay=$('overlay'),camBox=$('camBox');
+var proc=document.createElement('canvas');
+var procCtx=proc.getContext('2d',{willReadFrequently:true});
+
+/* ================= 較正と座標変換 ================= */
+// 映像の横位置（0〜1）→ 位置x[m]。Aが原点、Bの方向が正
+function xFromNorm(nx){
+  var span=calib.b.x-calib.a.x;
+  if(Math.abs(span)<1e-6)return null;
+  return (nx-calib.a.x)/span*calib.dist;
+}
+// 位置x[m] → 画面の横位置の割合（0〜1）。台車エリア・横向きグラフ共通
+function fracOfX(x){
+  return calib.a.x+(x/calib.dist)*(calib.b.x-calib.a.x);
+}
+function xAtFrac(f){
+  var span=calib.b.x-calib.a.x;
+  if(Math.abs(span)<1e-6)return 0;
+  return (f-calib.a.x)/span*calib.dist;
+}
+function liveX(k){
+  var t=targets[k];
+  return t.pos?xFromNorm(t.pos.x):null;
+}
+/* 平面上の運動: 較正点A-B間の実寸から縦横同じ縮尺を求める。
+   原点は映像の左下、xは右向き、yは上向き。 */
+function planeField(){
+  var vw=video.videoWidth,vh=video.videoHeight;
+  if(!vw||!vh)return null;
+  var dx=(calib.b.x-calib.a.x)*vw,dy=(calib.b.y-calib.a.y)*vh;
+  var px=Math.sqrt(dx*dx+dy*dy);
+  if(px<1||!(calib.dist>0))return null;
+  var ppm=px/calib.dist;               // 1mあたりのピクセル数
+  return{xMax:vw/ppm,yMax:vh/ppm,ppm:ppm};
+}
+function xyFromNorm(nx,ny){
+  var f=planeField();
+  if(!f)return null;
+  return{x:nx*f.xMax,y:(1-ny)*f.yMax};
+}
+function liveXY(k){
+  var t=targets[k];
+  return t.pos?xyFromNorm(t.pos.x,t.pos.y):null;
+}
+function liveY(k){
+  var p=liveXY(k);
+  return p?p.y:null;
+}
+
+/* ================= 準備画面: 状態表示 ================= */
+function setStatus(msg,kind){
+  var el=$('status');
+  el.textContent=msg;
+  el.className='box'+(kind?' '+kind:'');
+}
+var lastTrackHtml='';
+function updateTrackStatus(){
+  var el=$('trackStatus');
+  var parts=[];
+  for(var k=0;k<cartCount();k++){
+    var t=targets[k],x=liveX(k),p=liveXY(k);
+    var s;
+    if(motionType==='plane'){
+      s=!stream?'x = — m, y = — m（未起動）'
+        :!t.set?'x = — m, y = — m（色未設定）'
+        :p?('追跡中　x = '+p.x.toFixed(3)+' m, y = '+p.y.toFixed(3)+' m')
+        :'x = — m, y = — m（見失い中）';
+    }else{
+      s=!stream?'x = — m（未起動）'
+        :!t.set?'x = — m（色未設定）'
+        :t.pos?('追跡中　x = '+x.toFixed(3)+' m')
+        :'x = — m（見失い中）';
+    }
+    parts.push('<span class="dot dot'+(k+1)+'"></span>台車'+(k+1)+': '+s);
+  }
+  if(!stream)$('hudTrack').className='hud-chip';
+  var html=parts.join('<br>');
+  if(html!==lastTrackHtml){el.innerHTML=html;lastTrackHtml=html;}
+  var hud=$('hudTrack');
+  hud.className=stream?'hud-chip show':'hud-chip';
+  var hudText=parts.map(function(p){return p.replace(/<[^>]+>/g,'');}).join('　');
+  if(hud.textContent!==hudText)hud.textContent=hudText;
+}
+function updateTapHint(){
+  var hint=$('tapHint');
+  if(tapMode==='color1')hint.textContent='映像の中の台車1のシールをタップしてください';
+  else if(tapMode==='color2')hint.textContent='映像の中の台車2のシールをタップしてください';
+  else if(motionType==='plane')hint.textContent=calib.next==='a'
+    ?'較正点Aの位置をタップしてください'
+    :'較正点B（Aから '+calib.dist.toFixed(2)+' m 離れた点）の位置をタップしてください';
+  else hint.textContent=calib.next==='a'
+    ?'較正点A（原点 0 m）の位置をタップしてください'
+    :'較正点B（'+calib.dist.toFixed(2)+' m）の位置をタップしてください';
+}
+function setTapMode(m){
+  tapMode=m;
+  $('pick1').classList.toggle('active',m==='color1');
+  $('pick2').classList.toggle('active',m==='color2');
+  $('pickCalib').classList.toggle('active',m==='calib');
+  updateTapHint();
+}
+$('pick1').addEventListener('click',function(){setTapMode('color1');});
+$('pick2').addEventListener('click',function(){setTapMode('color2');});
+$('pickCalib').addEventListener('click',function(){calib.next='a';setTapMode('calib');});
+$('hueTol').addEventListener('input',function(){$('hueTolVal').textContent='±'+this.value+'°';});
+$('calibDist').addEventListener('input',function(){
+  var v=parseFloat(this.value);
+  if(isFinite(v)&&v>0){calib.dist=v;updateCalibState();updateTapHint();updateTrackStatus();}
+});
+function updateCalibState(){
+  if(motionType==='plane'){
+    $('calibState').textContent='A–B間を '+calib.dist.toFixed(2)+
+      ' m として、縦横同じ縮尺に換算します。原点は映像の左下、xは右向き・yは上向きです。'+
+      (calib.placed>=2?'較正点はタップ済みです。':'初期位置のままです。');
+    return;
+  }
+  $('calibState').textContent='A（0 m）〜B（'+calib.dist.toFixed(2)+' m）間を '+
+    calib.dist.toFixed(2)+' m として換算します。'+
+    (calib.placed>=2?'較正点はタップ済みです。':'初期位置のままです。');
+}
+function setTwoCarts(on){
+  twoCarts=on;
+  $('oneCartBtn').classList.toggle('primary',!on);
+  $('twoCartsBtn').classList.toggle('primary',on);
+  $('pick2').style.display=on?'':'none';
+  if(!on&&tapMode==='color2')setTapMode('color1');
+  seriesCache=null;
+  updateTrackStatus();
+}
+$('oneCartBtn').addEventListener('click',function(){setTwoCarts(false);});
+$('twoCartsBtn').addEventListener('click',function(){setTwoCarts(true);});
+function setMotionType(type){
+  motionType=type;
+  var plane=type==='plane';
+  $('motionLineBtn').classList.toggle('primary',!plane);
+  $('motionPlaneBtn').classList.toggle('primary',plane);
+  $('motionNote').textContent=plane
+    ?'横方向xと縦方向yを分けて記録します。原点は左下、xは右向き・yは上向きです。'
+    :'横方向の位置xだけを記録します。';
+  $('shapeBox').style.display=plane?'none':'';
+  $('demoBtn').textContent=plane?'デモデータで試す（放物運動）':'デモデータで試す';
+  seriesCache=null;
+  updateCalibState();updateTapHint();updateTrackStatus();
+}
+$('motionLineBtn').addEventListener('click',function(){setMotionType('line');});
+$('motionPlaneBtn').addEventListener('click',function(){setMotionType('plane');});
+document.querySelectorAll('.shapeBtn').forEach(function(b){
+  b.addEventListener('click',function(){
+    shape=b.dataset.shape;
+    document.querySelectorAll('.shapeBtn').forEach(function(x){x.classList.toggle('active',x===b);});
+    redraw();
+  });
+});
+
+/* ================= カメラ ================= */
+function cameraErrorMessage(err){
+  var name=err&&err.name?err.name:'';
+  if(name==='NotAllowedError'||name==='SecurityError'){
+    return 'カメラの使用が許可されませんでした。ブラウザのアドレスバー付近のカメラ／サイト設定から許可に変えて、もう一度「カメラを開始」を押してください。'+
+      'この画面がアプリの中に埋め込まれて表示されている場合は、許可の確認自体が出ないことがあります。そのときは公開リンクをブラウザで直接開くか、HTMLファイルをChromeなどで直接開いて試してください。';
+  }
+  if(name==='NotFoundError'||name==='OverconstrainedError'){
+    return '使えるカメラが見つかりませんでした。カメラのある端末で開くか、「前面／背面切替」で切り替えて試してください。';
+  }
+  if(name==='NotReadableError'){
+    return 'カメラを他のアプリが使用中のようです。他のカメラアプリを閉じてから、もう一度試してください。';
+  }
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    return 'このブラウザではカメラを使えません。Chrome・Edge・Safariなどの新しいブラウザで、公開リンクを直接開いて試してください（安全でない接続ではカメラが使えない場合があります）。';
+  }
+  return 'カメラを開始できませんでした（'+(name||'不明なエラー')+'）。公開リンクをブラウザで直接開くか、HTMLファイルをChromeなどで直接開いて試してください。';
+}
+function startCamera(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    setStatus(cameraErrorMessage(null),'ng');return;
+  }
+  setStatus('カメラを起動しています。許可の確認が出たら「許可」を選んでください。');
+  navigator.mediaDevices.getUserMedia({
+    video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},
+    audio:false
+  }).then(function(s){
+    stopStreamOnly();
+    stream=s;
+    video.srcObject=s;
+    var track=s.getVideoTracks()[0];
+    if(track)track.addEventListener('ended',function(){
+      if(stream===s){stopCamera();setStatus('カメラが停止しました。もう一度「カメラを開始」を押してください。','warn');}
+    });
+    return video.play();
+  }).then(function(){
+    $('camPlaceholder').style.display='none';
+    $('camToggle').textContent='カメラを停止';
+    $('camSwitch').disabled=false;
+    updateTapHint();updateTrackStatus();
+    setStatus('カメラが起動しました（'+(facing==='environment'?'背面':'前面')+'カメラ）。映像の中のシールをタップして色を覚えさせてください。','ok');
+  }).catch(function(err){
+    setStatus(cameraErrorMessage(err),'ng');
+    updateTrackStatus();
+  });
+}
+function stopStreamOnly(){
+  if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}
+}
+function stopCamera(){
+  stopStreamOnly();
+  video.srcObject=null;
+  $('camPlaceholder').style.display='flex';
+  $('camToggle').textContent='カメラを開始';
+  $('camSwitch').disabled=true;
+  targets.forEach(function(t){t.pos=null;t.count=0;t.trail=[];});
+  updateTrackStatus();
+}
+$('camToggle').addEventListener('click',function(){stream?stopCamera():startCamera();});
+$('camStartBtn3').addEventListener('click',startCamera);
+$('camSwitch').addEventListener('click',function(){
+  facing=facing==='environment'?'user':'environment';
+  if(stream)startCamera();
+});
+$('mirrorBtn').addEventListener('click',function(){
+  mirrorCam=!mirrorCam;
+  video.style.transform=mirrorCam?'scaleX(-1)':'';
+  this.textContent='カメラ左右反転　'+(mirrorCam?'ON':'OFF');
+  this.classList.toggle('primary',mirrorCam);
+  this.setAttribute('aria-pressed',mirrorCam?'true':'false');
+  // 較正点と追跡マーカーは、反転後の見え方でも同じ場所を指すよう左右を入れ替える
+  calib.a.x=1-calib.a.x;calib.b.x=1-calib.b.x;
+  targets.forEach(function(t){
+    if(t.pos)t.pos.x=1-t.pos.x;
+    t.trail.forEach(function(p){p.x=1-p.x;});
+  });
+  setStatus(mirrorCam
+    ?'カメラ映像を左右反転しました。色登録・較正のタップも、反転後の見え方に合わせて行ってください。'
+    :'カメラ映像の左右反転を解除しました。');
+  updateTrackStatus();
+});
+
+/* ================= 色の判定と追跡 ================= */
+function rgbToHsv(r,g,b){
+  r/=255;g/=255;b/=255;
+  var mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn,h=0;
+  if(d>0){
+    if(mx===r)h=((g-b)/d)%6;
+    else if(mx===g)h=(b-r)/d+2;
+    else h=(r-g)/d+4;
+    h*=60;if(h<0)h+=360;
+  }
+  return{h:h,s:mx===0?0:d/mx,v:mx};
+}
+function hueDiff(a,b){
+  var d=Math.abs(a-b)%360;
+  return d>180?360-d:d;
+}
+function grabFrame(){
+  var vw=video.videoWidth,vh=video.videoHeight;
+  if(!vw||!vh)return false;
+  var scale=Math.min(1,480/vw);
+  var pw=Math.max(2,Math.round(vw*scale)),ph=Math.max(2,Math.round(vh*scale));
+  if(proc.width!==pw||proc.height!==ph){proc.width=pw;proc.height=ph;}
+  if(mirrorCam){
+    // 反転後の見え方で取り込む（タップ位置・追跡座標・表示マーカーが一致する）
+    procCtx.save();
+    procCtx.translate(pw,0);procCtx.scale(-1,1);
+    procCtx.drawImage(video,0,0,pw,ph);
+    procCtx.restore();
+  }else{
+    procCtx.drawImage(video,0,0,pw,ph);
+  }
+  return true;
+}
+function sampleColor(nx,ny){
+  var pw=proc.width,ph=proc.height;
+  if(!pw)return null;
+  var cx=Math.round(nx*(pw-1)),cy=Math.round(ny*(ph-1)),r=4;
+  var x0=Math.max(0,cx-r),y0=Math.max(0,cy-r);
+  var w=Math.min(pw,cx+r+1)-x0,h=Math.min(ph,cy+r+1)-y0;
+  var px=procCtx.getImageData(x0,y0,w,h).data;
+  var best=null,bestS=-1;
+  for(var i=0;i<px.length;i+=4){
+    var hsv=rgbToHsv(px[i],px[i+1],px[i+2]);
+    if(hsv.s>bestS){bestS=hsv.s;best={rgb:[px[i],px[i+1],px[i+2]],hsv:hsv};}
+  }
+  return best;
+}
+function trackFrame(){
+  if(!grabFrame())return;
+  var pw=proc.width,ph=proc.height;
+  var img=procCtx.getImageData(0,0,pw,ph).data;
+  var tol=parseFloat($('hueTol').value);
+  var active=[];
+  for(var k=0;k<cartCount();k++)if(targets[k].set)active.push(k);
+  var sums=active.map(function(){return{sx:0,sy:0,n:0};});
+  for(var y=0;y<ph;y++){
+    for(var x=0;x<pw;x++){
+      var i=(y*pw+x)*4;
+      var r=img[i],g=img[i+1],b=img[i+2];
+      var mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+      if(mx<38)continue;                    // 暗すぎる画素
+      var sat=mx===0?0:(mx-mn)/mx;
+      if(sat<0.22)continue;                 // 灰色に近く色相が不安定
+      var hsv=rgbToHsv(r,g,b);
+      for(var a=0;a<active.length;a++){
+        var t=targets[active[a]];
+        if(hueDiff(hsv.h,t.h)<=tol&&
+           hsv.s>=Math.max(0.22,t.s-0.38)&&
+           hsv.v>=Math.max(0.14,t.v-0.42)){
+          sums[a].sx+=x;sums[a].sy+=y;sums[a].n++;
+          break;
+        }
+      }
+    }
+  }
+  var now=performance.now();
+  active.forEach(function(k,a){
+    var t=targets[k],s=sums[a];
+    t.count=s.n;
+    if(s.n>=12){
+      t.pos={x:(s.sx/s.n)/(pw-1),y:(s.sy/s.n)/(ph-1)};
+      t.trail.push({x:t.pos.x,y:t.pos.y,at:now});
+    }else{
+      t.pos=null;
+    }
+    while(t.trail.length&&now-t.trail[0].at>900)t.trail.shift();
+  });
+  for(var k2=cartCount();k2<2;k2++){targets[k2].pos=null;targets[k2].count=0;}
+}
+
+/* 映像のタップ: 色を覚えさせる／較正点を置く */
+function videoRect(){
+  var w=camBox.clientWidth,h=camBox.clientHeight;
+  var vw=video.videoWidth||16,vh=video.videoHeight||9;
+  var scale=Math.min(w/vw,h/vh);
+  var dw=vw*scale,dh=vh*scale;
+  return{x:(w-dw)/2,y:(h-dh)/2,w:dw,h:dh,wrapW:w,wrapH:h};
+}
+camBox.addEventListener('pointerdown',function(ev){
+  if(ev.target.closest&&ev.target.closest('button'))return;
+  if(!stream||video.readyState<2){
+    setStatus('先に「カメラを開始」を押してください。','warn');
+    return;
+  }
+  var rect=camBox.getBoundingClientRect();
+  var vr=videoRect();
+  var nx=(ev.clientX-rect.left-vr.x)/vr.w;
+  var ny=(ev.clientY-rect.top-vr.y)/vr.h;
+  if(nx<0||nx>1||ny<0||ny>1)return;
+  if(tapMode==='calib'){
+    if(calib.next==='a'){
+      calib.a={x:nx,y:ny};calib.next='b';calib.placed=Math.max(calib.placed,1);
+      setStatus(motionType==='plane'
+        ?'較正点Aを置きました。次に較正点B（Aから '+calib.dist.toFixed(2)+' m 離れた点）の位置をタップしてください。'
+        :'較正点A（原点）を置きました。次に較正点Bの位置をタップしてください。');
+    }else{
+      calib.b={x:nx,y:ny};calib.next='a';calib.placed=2;
+      setStatus('較正ができました。A–B間を '+calib.dist.toFixed(2)+' m として換算します。次にシールの色をタップしてください。','ok');
+      setTapMode('color1');
+    }
+    updateCalibState();updateTapHint();updateTrackStatus();
+    return;
+  }
+  var idx=tapMode==='color2'?1:0;
+  grabFrame();
+  var sampled=sampleColor(nx,ny);
+  if(!sampled)return;
+  var t=targets[idx];
+  t.h=sampled.hsv.h;t.s=sampled.hsv.s;t.v=sampled.hsv.v;
+  t.rgb=sampled.rgb;t.set=true;t.trail=[];
+  $('swatch'+(idx+1)).style.background='rgb('+sampled.rgb[0]+','+sampled.rgb[1]+','+sampled.rgb[2]+')';
+  if(sampled.hsv.s<0.30){
+    setStatus('台車'+(idx+1)+'の色を覚えましたが、色が薄いようです。白・灰色・黒のシールは追跡が不安定になります。鮮やかな色のシールをおすすめします。','warn');
+  }else if(twoCarts&&targets[0].set&&targets[1].set&&hueDiff(targets[0].h,targets[1].h)<30){
+    setStatus('台車'+(idx+1)+'の色を覚えました（色相 '+Math.round(sampled.hsv.h)+'°）。ただし2台の色が近いため、追跡が混ざるおそれがあります。赤と青のように離れた色にしてください。','warn');
+  }else{
+    setStatus('台車'+(idx+1)+'の色を覚えました（色相 '+Math.round(sampled.hsv.h)+'°）。マーカーがシールについてくるか確認してください。'+
+      (twoCarts&&idx===0&&!targets[1].set?'次に台車2の色もタップしてください。':''),'ok');
+    if(twoCarts&&idx===0&&!targets[1].set)setTapMode('color2');
+  }
+  updateTrackStatus();
+});
+
+/* 準備画面の映像への重ね描き */
+function drawOverlay(){
+  var dpr=window.devicePixelRatio||1;
+  var w=camBox.clientWidth,h=camBox.clientHeight;
+  if(!w||!h)return;
+  if(overlay.width!==Math.round(w*dpr)||overlay.height!==Math.round(h*dpr)){
+    overlay.width=Math.round(w*dpr);overlay.height=Math.round(h*dpr);
+  }
+  var ctx=overlay.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  if(!stream)return;
+  var vr=videoRect();
+  function X(nx){return vr.x+nx*vr.w;}
+  function Y(ny){return vr.y+ny*vr.h;}
+  // 平面上の運動: 原点（左下）とx軸・y軸
+  if(motionType==='plane'){
+    ctx.save();
+    ctx.strokeStyle='rgba(255,255,255,.9)';ctx.fillStyle='#fff';ctx.lineWidth=2;
+    ctx.shadowColor='rgba(0,0,0,.8)';ctx.shadowBlur=4;
+    ctx.beginPath();
+    ctx.moveTo(X(0)+2,Y(1)-2);ctx.lineTo(X(0)+2,Y(0)+2);
+    ctx.moveTo(X(0)+2,Y(1)-2);ctx.lineTo(X(1)-2,Y(1)-2);
+    ctx.stroke();
+    ctx.beginPath();  // x軸の矢印
+    ctx.moveTo(X(1)-2,Y(1)-2);ctx.lineTo(X(1)-14,Y(1)-8);ctx.lineTo(X(1)-14,Y(1)+4);
+    ctx.closePath();ctx.fill();
+    ctx.beginPath();  // y軸の矢印
+    ctx.moveTo(X(0)+2,Y(0)+2);ctx.lineTo(X(0)-4,Y(0)+14);ctx.lineTo(X(0)+8,Y(0)+14);
+    ctx.closePath();ctx.fill();
+    ctx.font='700 15px sans-serif';
+    ctx.fillText('原点',X(0)+10,Y(1)-10);
+    ctx.fillText('x',X(1)-24,Y(1)-12);
+    ctx.fillText('y',X(0)+12,Y(0)+20);
+    ctx.restore();
+  }
+  // 較正 A-B
+  ctx.save();
+  ctx.strokeStyle='rgba(255,255,255,.85)';
+  ctx.lineWidth=1.6;
+  ctx.setLineDash([6,5]);
+  ctx.beginPath();ctx.moveTo(X(calib.a.x),Y(calib.a.y));ctx.lineTo(X(calib.b.x),Y(calib.b.y));ctx.stroke();
+  ctx.setLineDash([]);
+  var calibLabels=motionType==='plane'
+    ?[['A',calib.a],['B（Aから'+calib.dist.toFixed(2)+'m）',calib.b]]
+    :[['A 0m',calib.a],['B '+calib.dist.toFixed(2)+'m',calib.b]];
+  calibLabels.forEach(function(pair){
+    var p=pair[1];
+    ctx.beginPath();ctx.arc(X(p.x),Y(p.y),6,0,Math.PI*2);
+    ctx.fillStyle='#ffd23f';ctx.fill();
+    ctx.strokeStyle='rgba(0,0,0,.65)';ctx.stroke();
+    ctx.font='700 13px sans-serif';
+    ctx.fillStyle='#fff';
+    ctx.shadowColor='rgba(0,0,0,.8)';ctx.shadowBlur=4;
+    ctx.fillText(pair[0],X(p.x)+10,Y(p.y)-9);
+    ctx.shadowBlur=0;
+  });
+  ctx.restore();
+  // 軌跡とマーカー
+  var colors=['#ff4540','#4da3ff'];
+  for(var k=0;k<cartCount();k++){
+    var t=targets[k];
+    ctx.save();
+    ctx.fillStyle=colors[k];
+    t.trail.forEach(function(p,i){
+      ctx.globalAlpha=0.12+0.5*(i+1)/Math.max(1,t.trail.length);
+      ctx.beginPath();ctx.arc(X(p.x),Y(p.y),3.2,0,Math.PI*2);ctx.fill();
+    });
+    ctx.globalAlpha=1;
+    if(t.pos){
+      var cx=X(t.pos.x),cy=Y(t.pos.y);
+      ctx.strokeStyle=colors[k];ctx.lineWidth=2.6;
+      ctx.beginPath();ctx.arc(cx,cy,17,0,Math.PI*2);ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx-25,cy);ctx.lineTo(cx-8,cy);
+      ctx.moveTo(cx+8,cy);ctx.lineTo(cx+25,cy);
+      ctx.moveTo(cx,cy-25);ctx.lineTo(cx,cy-8);
+      ctx.moveTo(cx,cy+8);ctx.lineTo(cx,cy+25);
+      ctx.stroke();
+      ctx.beginPath();ctx.arc(cx,cy,3.4,0,Math.PI*2);ctx.fill();
+      var xv=xFromNorm(t.pos.x);
+      var pv=liveXY(k);
+      ctx.font='700 14px sans-serif';
+      var label=motionType==='plane'
+        ?'台車'+(k+1)+(pv?'  x='+pv.x.toFixed(3)+' m, y='+pv.y.toFixed(3)+' m':'')
+        :'台車'+(k+1)+(xv===null?'':'  x='+xv.toFixed(3)+' m');
+      var tw=ctx.measureText(label).width;
+      var lx=Math.min(Math.max(6,cx-tw/2-7),w-tw-20);
+      var ly=Math.max(8,cy-52);
+      ctx.fillStyle='rgba(5,12,18,.78)';
+      ctx.beginPath();
+      if(ctx.roundRect)ctx.roundRect(lx,ly,tw+14,24,7);else ctx.rect(lx,ly,tw+14,24);
+      ctx.fill();
+      ctx.fillStyle='#fff';
+      ctx.fillText(label,lx+7,ly+17);
+    }
+    ctx.restore();
+  }
+}
+
+/* ================= 画面の切り替え ================= */
+function showMeasure(){
+  window.scrollTo(0,0);
+  $('prep').style.display='none';
+  $('measure').style.display='block';
+  applyMotionLayout();
+  resizeCanvases();redraw();
+}
+function setPhase(ph){
+  phase=ph;
+  $('phaseReady').style.display=ph==='ready'?'flex':'none';
+  $('phaseStop').style.display=ph==='measuring'?'block':'none';
+  $('phaseDone').style.display=ph==='done'?'flex':'none';
+  $('playControls').style.display=ph==='done'?'flex':'none';
+  $('smoothWrap').style.display=ph==='done'?'':'none';
+  if(ph==='ready')$('measureInfo').textContent='測定開始、または秒数を選んで測定してください';
+  if(motionType==='plane')updatePlaneAxisNote();
+}
+function setModeYoko(){
+  mode='yoko';
+  $('normalWrap').style.display='none';
+  $('planeWrap').style.display='none';
+  $('cartLane').style.display='';
+  $('graphArea').classList.remove('normalMode');
+  $('yokoWrap').style.display='block';
+  $('axisNoteL').textContent='横軸: 台車の位置（上の台車の真下に同じ瞬間の点が打たれます）';
+  $('axisNoteR').textContent='縦軸: 時刻（下向き、秒）';
+  updateButtons();
+}
+/* 平面上の運動の画面配置（左ボタンの出し分けとグラフエリア） */
+function applyMotionLayout(){
+  var plane=motionType==='plane';
+  $('doneLine').style.display=plane?'none':'flex';
+  $('donePlane').style.display=plane?'flex':'none';
+  if(plane){
+    $('cartLane').style.display='none';
+    $('yokoWrap').style.display='none';
+    $('normalWrap').style.display='none';
+    $('graphArea').classList.remove('normalMode');
+    $('planeWrap').style.display='block';
+    updatePlaneAxisNote();
+  }else{
+    $('planeWrap').style.display='none';
+    $('cartLane').style.display='';
+    if(mode==='yoko')setModeYoko();
+    else{
+      $('yokoWrap').style.display='none';
+      $('normalWrap').style.display='block';
+      $('graphArea').classList.add('normalMode');
+    }
+  }
+  updateButtons();
+}
+function updatePlaneAxisNote(){
+  if(planeView==='xy'){
+    $('axisNoteL').textContent='横軸: x [m]（右向き）　縦軸: y [m]（'+(yAxisDown?'下向き':'上向き')+'）　原点は'+(yAxisDown?'左上':'左下');
+    $('axisNoteR').textContent=phase==='done'
+      ?'下の直線: 時刻 t [s]（点は消さずに残り、軌跡が見えます）'
+      :'測定中の点は消さずに残ります（軌跡）';
+  }else if(planeView==='disp'){
+    $('axisNoteL').textContent=xAxisUp
+      ?'左 x-tグラフ: 横軸 時刻 t [s] / 縦軸 x [m]（上向き）'
+      :'左 横向きx-tグラフ: 横軸 x [m]（右向き）/ 縦軸 時刻 t [s]（下向き）';
+    $('axisNoteR').textContent=yAxisDown
+      ?'右 y-tグラフ（y軸下向き）: 原点は左上、y [m] は下向き（グラフの形は上向きのときと同じ）'
+      :'右 y-tグラフ: 横軸 時刻 t [s] / 縦軸 y [m]（上向き）';
+  }else if(planeView==='vel'){
+    $('axisNoteL').textContent='横軸: 時刻 t [s]';
+    $('axisNoteR').textContent='縦軸: 左 vx [m/s] / 右 vy [m/s]'+(yAxisDown?'（y軸下向き・符号反転）':'');
+  }else if(planeView==='acc'){
+    $('axisNoteL').textContent='横軸: 時刻 t [s]';
+    $('axisNoteR').textContent='縦軸: 左 ax [m/s²] / 右 ay [m/s²]'+(yAxisDown?'（y軸下向き・符号反転）':'');
+  }else{
+    $('axisNoteL').textContent='';
+    $('axisNoteR').textContent='';
+  }
+}
+function setPlaneView(view){
+  planeView=view;
+  applyMotionLayout();
+  resizeCanvases();
+}
+$('ready').addEventListener('click',function(){
+  if(!stream){
+    setStatus('カメラが起動していません。先に「カメラを開始」を押してください。カメラがなくても「デモデータで試す」やCSV読み込みで再生画面を試せます。','warn');
+    return;
+  }
+  for(var k=0;k<cartCount();k++){
+    if(!targets[k].set){
+      setStatus('台車'+(k+1)+'のシールの色がまだ覚えさせられていません。映像の中のシールをタップしてください。','warn');
+      setTapMode(k===0?'color1':'color2');
+      return;
+    }
+  }
+  // 準備画面から測定画面へ来たら、前回のデータは消す
+  data=[];elapsed=0;replayCut=0;measureDuration=null;isDemo=false;dataSource=null;fieldH=null;
+  displayed=new Set(['x']);seriesCache=null;
+  if(motionType==='plane'){planeView='xy';applyMotionLayout();}
+  else setModeYoko();
+  showMeasure();
+  setPhase('ready');
+  resizeCanvases();redraw();
+});
+$('back').addEventListener('click',function(){
+  if(measuring)stopMeasure();
+  replaying=false;updatePlayBtn();
+  $('measure').style.display='none';
+  $('prep').style.display='block';
+  window.scrollTo(0,0);
+  updateTrackStatus();
+});
+
+/* ================= 測定 ================= */
+function startMeasure(limit){
+  measuring=true;replaying=false;isDemo=false;dataSource='measure';
+  var pf=planeField();fieldH=pf?pf.yMax:null;
+  data=[];elapsed=0;seriesCache=null;
+  durationLimit=limit||null;
+  measureDuration=limit||null;
+  recStart=performance.now();
+  if(motionType==='plane'){planeView='xy';applyMotionLayout();}
+  else setModeYoko();
+  setPhase('measuring');
+  $('csv').disabled=true;
+  $('measureInfo').textContent='測定中… 0.0 s';
+  $('hudRec').className='hud-chip show';
+  resizeCanvases();redraw();
+}
+function stopMeasure(){
+  measuring=false;durationLimit=null;
+  replayCut=elapsed;replaying=false;updatePlayBtn();
+  $('hudRec').className='hud-chip';
+  setPhase('done');
+  $('measureInfo').textContent='測定終了（'+elapsed.toFixed(1)+' s、'+data.length+'点、約'+
+    (elapsed>0?Math.round(data.length/elapsed):0)+'個/秒）グラフのボタンを押すとアニメーションで表示します';
+  if(data.length)$('csv').disabled=false;
+  autoMagnification();
+  redraw();
+}
+$('measureBtn').addEventListener('click',function(){startMeasure(null);});
+document.querySelectorAll('.durBtn').forEach(function(b){
+  b.addEventListener('click',function(){startMeasure(parseFloat(b.dataset.sec));});
+});
+$('stopBtn').addEventListener('click',stopMeasure);
+function recordSample(now){
+  var t=(now-recStart)/1000;
+  elapsed=t;
+  if(motionType==='plane'){
+    var pf2=planeField();if(pf2)fieldH=pf2.yMax;
+    var p1=liveXY(0),p2=twoCarts?liveXY(1):null;
+    data.push({t:t,
+      x1:p1?p1.x:null,y1:p1?p1.y:null,
+      x2:p2?p2.x:null,y2:p2?p2.y:null});
+    seriesCache=null;
+    $('measureInfo').textContent='測定中… '+t.toFixed(1)+' s'+
+      (p1?'　x = '+p1.x.toFixed(3)+' m, y = '+p1.y.toFixed(3)+' m'
+         :'　シールが見えていません');
+  }else{
+    data.push({t:t,x1:liveX(0),x2:twoCarts?liveX(1):null,y1:null,y2:null});
+    seriesCache=null;
+    var x=liveX(0);
+    $('measureInfo').textContent='測定中… '+t.toFixed(1)+' s'+
+      (x!==null?'　x = '+x.toFixed(3)+' m':'　シールが見えていません');
+  }
+  $('hudRecText').textContent='記録中 '+t.toFixed(1)+' s'+(durationLimit?' / '+durationLimit+' s':'');
+  if(durationLimit&&t>=durationLimit)stopMeasure();
+}
+
+/* ================= v・a の計算（平滑化） ================= */
+/* 見失い区間（位置がnull）の扱い:
+   - 位置表示は前後の直線補間で埋める。測定開始直後・終了直前の見失いは
+     端の値で保持し、位置0としては扱わない
+   - 速度・加速度は、見失った点を平滑化窓の最小二乗傾きから外して求める。
+     見失い中の点自体の速度・加速度は0とし、加速度の計算からも外す。
+     これにより、物体が画面に入る前から測定を始めても、写り始めた瞬間に
+     速度・加速度（と倍率の自動入力）が跳ねない */
+// 窓内の有効な点に対する最小二乗直線の傾きを全点について求める
+function slopes(values,valid,halfWin){
+  var n=data.length,out=new Array(n).fill(0),ok=new Array(n).fill(false);
+  var lo=0,hi=0;
+  for(var i=0;i<n;i++){
+    var ti=data[i].t;
+    while(lo<n&&data[lo].t<ti-halfWin)lo++;
+    if(hi<lo)hi=lo;
+    while(hi<n&&data[hi].t<=ti+halfWin)hi++;
+    if(!valid[i])continue;  // 見失い中の点では計算しない（0のまま）
+    var cnt=0,st=0,sy=0,stt=0,sty=0;
+    for(var j=lo;j<hi;j++){
+      if(!valid[j])continue;  // 見失った点は傾きの計算から外す
+      cnt++;st+=data[j].t;sy+=values[j];
+      stt+=data[j].t*data[j].t;sty+=data[j].t*values[j];
+    }
+    var den=cnt*stt-st*st;
+    if(cnt>=2&&den){out[i]=(cnt*sty-st*sy)/den;ok[i]=true;}
+  }
+  return{values:out,valid:ok};
+}
+function validMask(keyName){
+  return data.map(function(d){return d[keyName]!=null&&isFinite(d[keyName]);});
+}
+function filledValues(keyName){
+  var vals=data.map(function(d){return d[keyName]==null?NaN:d[keyName];});
+  var first=-1,last=-1,i;
+  for(i=0;i<vals.length;i++){
+    if(isFinite(vals[i])){if(first<0)first=i;last=i;}
+  }
+  if(first<0)return vals.map(function(){return 0;});
+  // 両端の見失いは、最初／最後に写った位置で保持する（0にはしない）
+  for(i=0;i<first;i++)vals[i]=vals[first];
+  for(i=last+1;i<vals.length;i++)vals[i]=vals[last];
+  // 中間の見失いは前後の直線補間で埋める
+  var prev=first;
+  for(i=first+1;i<=last;i++){
+    if(!isFinite(vals[i]))continue;
+    if(i>prev+1){
+      var t0=data[prev].t,t1=data[i].t;
+      for(var j=prev+1;j<i;j++){
+        var f=t1>t0?(data[j].t-t0)/(t1-t0):0;
+        vals[j]=vals[prev]+(vals[i]-vals[prev])*f;
+      }
+    }
+    prev=i;
+  }
+  return vals;
+}
+function computeSeries(){
+  var key=data.length+'|'+smoothWin+'|'+cartCount()+'|'+motionType+'|'+(data.length?data[data.length-1].t:0);
+  if(seriesCache&&seriesKey===key)return seriesCache;
+  var out=[];
+  for(var k=0;k<cartCount();k++){
+    var xs=filledValues(k===0?'x1':'x2');
+    var ys=filledValues(k===0?'y1':'y2');
+    var xValid=validMask(k===0?'x1':'x2');
+    var yValid=validMask(k===0?'y1':'y2');
+    var v=slopes(xs,xValid,smoothWin/2);        // vx（直線上の運動ではv）
+    var a=slopes(v.values,v.valid,smoothWin/2+0.03);  // ax（同 a）。窓は0.06秒広い
+    var vy=slopes(ys,yValid,smoothWin/2);
+    var ay=slopes(vy.values,vy.valid,smoothWin/2+0.03);
+    out.push({x:xs,v:v.values,a:a.values,y:ys,vy:vy.values,ay:ay.values});
+  }
+  seriesCache=out;seriesKey=key;
+  return out;
+}
+function autoMagnification(){
+  if(!data.length)return;
+  var series=computeSeries();
+  var H=Math.max(320,window.innerHeight-160);
+  var maxV=0,maxA=0;
+  series.forEach(function(sr){
+    sr.v.forEach(function(v){maxV=Math.max(maxV,Math.abs(v));});
+    sr.a.forEach(function(a){maxA=Math.max(maxA,Math.abs(a));});
+    if(motionType==='plane'){
+      sr.vy.forEach(function(v){maxV=Math.max(maxV,Math.abs(v));});
+      sr.ay.forEach(function(a){maxA=Math.max(maxA,Math.abs(a));});
+    }
+  });
+  if(motionType==='plane'){
+    // 成分グラフ2つ並びの実際の描画高さに合わせる
+    var plotH=Math.max(120,($('graphPlane').clientHeight||window.innerHeight-112)-60);
+    if(maxV>0)$('magV').value=Math.max(1,Math.floor((plotH/2-6)/(maxV*10)));
+    if(maxA>0)$('magA').value=Math.max(1,Math.floor((plotH/2-6)/(maxA*5)));
+    return;
+  }
+  if(maxV>0)$('magV').value=Math.max(1,Math.floor((H/2-12)/(maxV*10)));
+  if(maxA>0)$('magA').value=Math.max(1,Math.floor((H/2-12)/(maxA*5)));
+}
+
+/* ================= グラフ切替・再生 ================= */
+function arrowActive(){
+  return (displayed.has('v')&&$('arrowV').checked)||
+         (displayed.has('a')&&$('arrowA').checked);
+}
+function scheduleCurve(){
+  // 矢印を描き終わってから0.5秒おいて曲線を描く
+  if(curveTimer)clearTimeout(curveTimer);
+  if(!arrowActive()){curveShown=true;return;}
+  curveShown=false;
+  curveTimer=setTimeout(function(){curveShown=true;redraw();},500);
+}
+function showGraph(kind){
+  mode='normal';
+  var ov=$('ov'+kind.toUpperCase()).checked;
+  if(ov)displayed.add(kind);else displayed=new Set([kind]);
+  $('yokoWrap').style.display='none';
+  $('planeWrap').style.display='none';
+  $('cartLane').style.display='';
+  $('normalWrap').style.display='block';
+  $('graphArea').classList.add('normalMode');
+  $('axisNoteL').textContent='横軸: 時刻（秒）　左のエリアの物体は位置xに対応して上下に動きます';
+  $('axisNoteR').textContent='縦軸: 赤 x [m] / 黄 v [m/s] / 緑 a [m/s²]';
+  updateButtons();resizeCanvases();startReplay();
+}
+$('btnX').addEventListener('click',function(){showGraph('x');});
+$('btnV').addEventListener('click',function(){showGraph('v');});
+$('btnA').addEventListener('click',function(){showGraph('a');});
+$('btnYoko').addEventListener('click',function(){
+  setModeYoko();
+  resizeCanvases();startReplay();
+});
+$('btnXY').addEventListener('click',function(){setPlaneView('xy');startReplay();});
+$('btnDisp').addEventListener('click',function(){setPlaneView('disp');startReplay();});
+$('btnVel2').addEventListener('click',function(){setPlaneView('vel');startReplay();});
+$('btnAcc2').addEventListener('click',function(){setPlaneView('acc');startReplay();});
+function updateAxisButtons(){
+  $('yUpBtn').classList.toggle('active',!yAxisDown);
+  $('yDownBtn').classList.toggle('active',yAxisDown);
+  $('xUpBtn').classList.toggle('active',xAxisUp);
+  $('xRightBtn').classList.toggle('active',!xAxisUp);
+}
+function setAxisOrientation(){
+  updateAxisButtons();
+  updatePlaneAxisNote();
+  redraw();
+}
+$('yUpBtn').addEventListener('click',function(){yAxisDown=false;setAxisOrientation();});
+$('yDownBtn').addEventListener('click',function(){yAxisDown=true;setAxisOrientation();});
+$('xUpBtn').addEventListener('click',function(){xAxisUp=true;setAxisOrientation();});
+$('xRightBtn').addEventListener('click',function(){xAxisUp=false;setAxisOrientation();});
+$('btnErase').addEventListener('click',function(){
+  replaying=false;updatePlayBtn();
+  if(motionType==='plane'){setPlaneView('none');}
+  else{displayed=new Set();updateButtons();}
+  redraw();
+});
+function startReplay(){
+  if(phase!=='done'||!data.length){redraw();return;}
+  replaying=true;replayCut=0;updatePlayBtn();
+  if(curveTimer)clearTimeout(curveTimer);
+  curveShown=!arrowActive();
+  redraw();
+}
+function updatePlayBtn(){
+  $('btnPlay').textContent=replaying?'⏸':'▶';
+}
+$('btnPlay').addEventListener('click',function(){
+  if(!data.length)return;
+  if(replaying){replaying=false;}
+  else{
+    if(replayCut>=elapsed-0.001)replayCut=0;
+    replaying=true;
+    if(curveTimer)clearTimeout(curveTimer);
+    curveShown=!arrowActive();
+  }
+  updatePlayBtn();redraw();
+});
+$('btnFirst').addEventListener('click',function(){replaying=false;replayCut=0;updatePlayBtn();$('measureInfo').textContent='';redraw();});
+$('btnLast').addEventListener('click',function(){replaying=false;replayCut=elapsed;updatePlayBtn();$('measureInfo').textContent='';scheduleCurve();redraw();});
+$('btnStepBack').addEventListener('click',function(){replaying=false;replayCut=Math.max(0,replayCut-0.05);updatePlayBtn();$('measureInfo').textContent='';redraw();});
+$('btnStepFwd').addEventListener('click',function(){
+  replaying=false;replayCut=Math.min(elapsed,replayCut+0.05);updatePlayBtn();$('measureInfo').textContent='';
+  if(replayCut>=elapsed)scheduleCurve();
+  redraw();
+});
+$('speed').addEventListener('input',function(){
+  playSpeed=parseFloat(this.value);
+  $('speedVal').textContent='×'+playSpeed.toFixed(1);
+});
+$('smooth').addEventListener('input',function(){
+  smoothWin=parseFloat(this.value);
+  $('smoothVal').textContent=smoothWin.toFixed(2)+' s';
+  seriesCache=null;
+  autoMagnification();
+  redraw();
+});
+['magV','magA','vecV','vecA','dispVecV','dispVecA'].forEach(function(id){$(id).addEventListener('input',redraw);});
+['arrowV','arrowA'].forEach(function(id){
+  $(id).addEventListener('input',function(){
+    if(phase==='done'&&replayCut>=elapsed-0.001)scheduleCurve();
+    else if(arrowActive())curveShown=false;else curveShown=true;
+    redraw();
+  });
+});
+// 再生ボタン類を平滑化と同じ段に置く
+$('playInline').appendChild($('playControls'));
+function updateButtons(){
+  $('btnYoko').classList.toggle('active',mode==='yoko');
+  $('btnX').classList.toggle('active',mode==='normal'&&displayed.has('x'));
+  $('btnV').classList.toggle('active',mode==='normal'&&displayed.has('v'));
+  $('btnA').classList.toggle('active',mode==='normal'&&displayed.has('a'));
+  $('btnXY').classList.toggle('active',planeView==='xy');
+  $('btnDisp').classList.toggle('active',planeView==='disp');
+  $('btnVel2').classList.toggle('active',planeView==='vel');
+  $('btnAcc2').classList.toggle('active',planeView==='acc');
+}
+// 再生位置での台車の横位置の割合（見失い区間は前後の写った点で直線補間）
+function replayFrac(k){
+  if(!data.length)return null;
+  var key=k===0?'x1':'x2';
+  var t=Math.min(replayCut,data[data.length-1].t);
+  var prev=null;
+  for(var i=0;i<data.length;i++){
+    var d=data[i];
+    if(d[key]==null)continue;
+    if(d.t>=t){
+      if(!prev||d.t===prev.t)return fracOfX(d[key]);
+      var f=(t-prev.t)/(d.t-prev.t);
+      if(f<0)f=0;if(f>1)f=1;
+      return fracOfX(prev[key]+(d[key]-prev[key])*f);
+    }
+    prev=d;
+  }
+  return prev?fracOfX(prev[key]):null;
+}
+function liveFrac(k){
+  var x=liveX(k);
+  return x===null?null:fracOfX(x);
+}
+
+/* ================= 描画 ================= */
+function resizeCanvases(){
+  ['cartLane','graph','cartLaneV','graphN','graphPlane'].forEach(function(id){
+    var cv=$(id),r=cv.getBoundingClientRect();
+    if(r.width>0){cv.width=Math.round(r.width);cv.height=Math.round(r.height);}
+  });
+}
+window.addEventListener('resize',function(){
+  if($('measure').style.display!=='none'){resizeCanvases();redraw();}
+});
+// 位置の目盛り（m）の間隔
+function xGridValues(widthPx){
+  var span=Math.abs(xAtFrac(1)-xAtFrac(0));
+  if(!widthPx||widthPx<200)widthPx=900;  // 縦エリアではグラフ側の幅に合わせる
+  var maxLines=Math.max(4,Math.floor(widthPx/72));
+  var steps=[0.05,0.1,0.2,0.25,0.5,1,2,5];
+  var step=5;
+  for(var i=0;i<steps.length;i++)if(span/steps[i]<=maxLines){step=steps[i];break;}
+  var lo=Math.min(xAtFrac(0),xAtFrac(1)),hi=Math.max(xAtFrac(0),xAtFrac(1));
+  var vals=[];
+  for(var v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step)vals.push(Math.round(v*1000)/1000);
+  return vals;
+}
+// 物体の絵（中心 cx,cy。vertical=true で反時計回りに90度回転）
+function drawObject(c,cx,cy,vertical,k){
+  c.save();c.translate(cx,cy);
+  if(vertical)c.rotate(-Math.PI/2);
+  if(shape==='cart'){
+    // 車輪を先に描き、本体を重ねて車輪の上半分を隠す
+    c.fillStyle='#222';
+    [-14,14].forEach(function(dx){c.beginPath();c.arc(dx,4,6,0,7);c.fill();});
+    c.fillStyle=CART_COLORS[k];c.strokeStyle='#555';
+    c.beginPath();
+    if(c.roundRect)c.roundRect(-22,-11,45,15,4);else c.rect(-22,-11,45,15);
+    c.fill();c.stroke();
+  }else{
+    // おもり: 直径が台車の長さ（45px）と同じ球体
+    var g=c.createRadialGradient(-7,-8,3,0,0,24);
+    g.addColorStop(0,'#ffffff');
+    g.addColorStop(0.35,CART_COLORS[k]);
+    g.addColorStop(1,CART_DARK[k]);
+    c.fillStyle=g;c.strokeStyle='#555';
+    c.beginPath();c.arc(0,0,22,0,7);c.fill();c.stroke();
+  }
+  c.restore();
+}
+function drawVector(c,cx,cy,vertical,k){
+  if(phase!=='done'||!data.length)return;
+  var s=computeSeries()[k];
+  var i=0;
+  while(i<data.length-1&&data[i+1].t<=replayCut)i++;
+  // 速度ベクトル: 細い矢印を台車の上（縦表示では左側）に
+  if($('vecV').checked){
+    var magV=parseFloat($('magV').value)||10;
+    var L=s.v[i]*magV*10;  // グラフの矢印と同じ長さ（上限で切らない）
+    if(Math.abs(L)>=6){
+      var dir=L>0?1:-1;
+      c.strokeStyle=KIND_COLORS.v[k];c.fillStyle=KIND_COLORS.v[k];c.lineWidth=3;c.beginPath();
+      if(vertical){
+        var x=cx-30;
+        c.moveTo(x,cy);c.lineTo(x,cy-L);
+        c.moveTo(x-5,cy-L+dir*9);c.lineTo(x,cy-L);c.lineTo(x+5,cy-L+dir*9);
+      }else{
+        var y=cy-26;
+        c.moveTo(cx,y);c.lineTo(cx+L,y);
+        c.moveTo(cx+L-dir*9,y-5);c.lineTo(cx+L,y);c.lineTo(cx+L-dir*9,y+5);
+      }
+      c.stroke();c.lineWidth=1;
+    }
+  }
+  // 力ベクトル: 加速度に比例。白抜き矢印で、向きは加速度の向きと同じ。
+  // 終点（矢印の先端）が、台車／球の加速する向きから見て
+  // 後ろ側の中央に接して、後ろから押すように描く
+  if($('vecA').checked){
+    var magA=parseFloat($('magA').value)||20;
+    var L2=s.a[i]*magA*5;  // グラフの矢印と同じ長さ（上限で切らない）
+    if(Math.abs(L2)>=10){
+      var dir2=L2>0?1:-1,alen=Math.abs(L2);
+      var hw=6,head=14;
+      c.fillStyle='#fff';c.strokeStyle=KIND_COLORS.a[k];c.lineWidth=2.5;
+      c.beginPath();
+      if(vertical){
+        var x2=cx-4,tipY=cy+dir2*22,tailY=tipY+dir2*alen;
+        c.moveTo(x2-hw,tailY);
+        c.lineTo(x2-hw,tipY+dir2*head);
+        c.lineTo(x2-hw-6,tipY+dir2*head);
+        c.lineTo(x2,tipY);
+        c.lineTo(x2+hw+6,tipY+dir2*head);
+        c.lineTo(x2+hw,tipY+dir2*head);
+        c.lineTo(x2+hw,tailY);
+      }else{
+        var y2=cy-4,tipX=cx-dir2*22,tailX=tipX-dir2*alen;
+        c.moveTo(tailX,y2-hw);
+        c.lineTo(tipX-dir2*head,y2-hw);
+        c.lineTo(tipX-dir2*head,y2-hw-6);
+        c.lineTo(tipX,y2);
+        c.lineTo(tipX-dir2*head,y2+hw+6);
+        c.lineTo(tipX-dir2*head,y2+hw);
+        c.lineTo(tailX,y2+hw);
+      }
+      c.closePath();c.fill();c.stroke();c.lineWidth=1;
+    }
+  }
+}
+function drawLane(fracs,hideCart){
+  var cv=$('cartLane'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
+  c.clearRect(0,0,W,H);
+  if(hideCart)return;  // 縦表示の場面では場所だけ残し、台車も水平線も消す
+  c.strokeStyle='#888';c.lineWidth=2;c.beginPath();
+  c.moveTo(0,H-14);c.lineTo(W,H-14);c.stroke();c.lineWidth=1;
+  xGridValues(W).forEach(function(v){
+    var x=fracOfX(v)*W;
+    c.strokeStyle=v===0?'#bbb':'#e5e5e5';
+    c.beginPath();c.moveTo(x,6);c.lineTo(x,H-14);c.stroke();
+  });
+  var any=false;
+  fracs.forEach(function(f,k){
+    if(f===null||f===undefined)return;any=true;
+    var cx=f*W,cy=H-24-(shape==='weight'?12:0);  // 車輪／球が水平線に接する
+    c.strokeStyle='#888';c.setLineDash([4,4]);c.beginPath();
+    c.moveTo(cx,cy+18);c.lineTo(cx,H);c.stroke();c.setLineDash([]);
+    drawObject(c,cx,cy,false,k);
+    drawVector(c,cx,cy,false,k);
+  });
+  if(!any&&phase!=='done'){
+    c.fillStyle='#c33';c.font='15px sans-serif';
+    c.fillText(stream?'シールが見えていません':'カメラが起動していません',12,26);
+  }
+}
+// 通常の向き: 左側の縦エリア（横向きエリアを反時計回りに90度回転）
+function drawLaneV(fracs){
+  var cv=$('cartLaneV'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
+  // グラフエリアは縦エリアの上から80pxの位置から始まる
+  var gTop=80,gH=Math.max(100,H-gTop-64);
+  c.clearRect(0,0,W,H);
+  c.strokeStyle='#888';c.lineWidth=2;c.beginPath();
+  c.moveTo(W-14,0);c.lineTo(W-14,H);c.stroke();c.lineWidth=1;
+  xGridValues(W).forEach(function(v){
+    var y=gTop+gH-fracOfX(v)*gH;
+    c.strokeStyle=v===0?'#bbb':'#e5e5e5';
+    c.beginPath();c.moveTo(6,y);c.lineTo(W-14,y);c.stroke();
+  });
+  var any=false;
+  fracs.forEach(function(f,k){
+    if(f===null||f===undefined)return;any=true;
+    var cy=gTop+gH-f*gH,cx=W-24-(shape==='weight'?12:0);  // 車輪／球が鉛直線に接する
+    c.strokeStyle='#888';c.setLineDash([4,4]);c.beginPath();
+    c.moveTo(cx+20,cy);c.lineTo(W,cy);c.stroke();c.setLineDash([]);
+    drawObject(c,cx,cy,true,k);
+    drawVector(c,cx,cy,true,k);
+  });
+  if(!any&&phase!=='done'){
+    c.fillStyle='#c33';c.font='13px sans-serif';
+    c.save();c.translate(18,H/2);c.rotate(-Math.PI/2);
+    c.textAlign='center';c.fillText('シールが見えていません',0,0);c.restore();
+  }
+}
+function timeWindow(){
+  // 時間指定測定では最大値をその秒数にし、指定なしの計測中は直近5秒を自動スクロール
+  if(measureDuration)return[0,measureDuration];
+  if(measuring&&elapsed>5)return[elapsed-5,elapsed];
+  return[0,Math.max(1,elapsed)];
+}
+function drawGraphYoko(cut){
+  var cv=$('graph'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
+  c.clearRect(0,0,W,H);
+  var tw=timeWindow(),tmin=tw[0],tmax=tw[1];
+  function Y(t){return (t-tmin)/(tmax-tmin)*(H-28);}
+  c.font='12px sans-serif';
+  xGridValues(W).forEach(function(v){
+    var x=fracOfX(v)*W;
+    c.strokeStyle=v===0?'#bbb':'#e5e5e5';
+    c.beginPath();c.moveTo(x,0);c.lineTo(x,H-28);c.stroke();
+    c.fillStyle='#666';
+    c.fillText(v.toFixed(2)+'m',Math.min(Math.max(x+3,2),W-52),H-10);
+  });
+  var step=(tmax-tmin)<=10?1:((tmax-tmin)<=30?5:10);
+  for(var t=Math.ceil(tmin/step)*step;t<=tmax+0.001;t+=step){
+    var y=Y(t);
+    c.strokeStyle='#e5e5e5';c.beginPath();c.moveTo(0,y);c.lineTo(W,y);c.stroke();
+    c.fillStyle='#666';c.fillText(t+'s',4,y+14);
+  }
+  if(!data.length){
+    c.fillStyle='#666';c.font='15px sans-serif';
+    c.fillText(measuring?'記録中…':'測定開始を押すと、ここに点が打たれていきます',14,26);
+    return;
+  }
+  var shown=data.filter(function(d){return d.t>=tmin-0.001&&(cut===undefined||d.t<=cut);});
+  if(!shown.length)return;
+  for(var k=0;k<cartCount();k++){
+    var key=k===0?'x1':'x2';
+    c.strokeStyle=KIND_COLORS.x[k];c.lineWidth=3;c.beginPath();
+    var started=false,last=null;
+    shown.forEach(function(d){
+      if(d[key]==null){started=false;return;}
+      var x=fracOfX(d[key])*W,y=Y(d.t);
+      if(started)c.lineTo(x,y);else c.moveTo(x,y);
+      started=true;last=d;
+    });
+    c.stroke();c.lineWidth=1;
+    if(last){
+      // 台車の位置とプロット中の点を破線でつなぐ
+      var px=fracOfX(last[key])*W,py=Y(last.t);
+      c.strokeStyle=KIND_COLORS.x[k];c.setLineDash([5,4]);c.beginPath();
+      c.moveTo(px,0);c.lineTo(px,py);c.stroke();c.setLineDash([]);
+      c.fillStyle='#222';c.beginPath();
+      c.arc(px,py,5,0,7);c.fill();
+    }
+  }
+}
+function drawGraphNormal(cut){
+  var cv=$('graphN'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
+  c.clearRect(0,0,W,H);
+  var tw=timeWindow(),tmin=tw[0],tmax=tw[1];
+  function X(t){return (t-tmin)/(tmax-tmin)*(W-12);}  // 時刻は縦軸（左端）から右へ
+  var midY=H/2;
+  c.font='12px sans-serif';
+  var step=(tmax-tmin)<=10?1:((tmax-tmin)<=30?5:10);
+  for(var t=Math.ceil(tmin/step)*step;t<=tmax+0.001;t+=step){
+    var x=X(t);
+    c.strokeStyle='#e5e5e5';c.beginPath();c.moveTo(x,0);c.lineTo(x,H-24);c.stroke();
+    c.fillStyle='#666';c.fillText(t+'s',x+3,H-8);
+  }
+  c.strokeStyle='#ddd';
+  [-0.25,0.25].forEach(function(f){
+    c.beginPath();c.moveTo(0,midY+f*H);c.lineTo(W,midY+f*H);c.stroke();
+  });
+  // 横向きx-tグラフを反時計回りに90度回転させた軸:
+  // 縦軸（位置x）はグラフエリア左端、横軸（時刻t、x=0の線）は
+  // グラフエリア中央を通る水平な直線
+  c.strokeStyle='#444';c.lineWidth=2;c.beginPath();
+  c.moveTo(1,0);c.lineTo(1,H);
+  c.moveTo(0,midY);c.lineTo(W,midY);
+  c.stroke();c.lineWidth=1;
+  c.fillStyle='#444';c.font='bold 13px sans-serif';
+  c.fillText('x',6,16);
+  c.fillText('t',W-16,midY-8);
+  if(!data.length){
+    c.fillStyle='#666';c.font='15px sans-serif';
+    c.fillText(measuring?'記録中…':'測定開始を押すと、ここにグラフが描かれていきます',14,26);
+    return;
+  }
+  var s=computeSeries();
+  var magV=parseFloat($('magV').value)||10;
+  var magA=parseFloat($('magA').value)||20;
+  // 縦の換算: xはカメラ横幅いっぱい、v/aは倍率で調整
+  var Y={
+    x:function(val){return H-fracOfX(val)*H;},
+    v:function(val){return midY-val*magV*10;},
+    a:function(val){return midY-val*magA*5;}
+  };
+  var label={x:'x [m]',v:'v [m/s]',a:'a [m/s²]'};
+  // オプション: 横軸からグラフ上の各点へ、ベクトルと同じ形の矢印を間引いて表示
+  [['v','arrowV'],['a','arrowA']].forEach(function(pair){
+    var kind=pair[0],chk=pair[1];
+    if(!displayed.has(kind)||!$(chk).checked)return;
+    for(var k=0;k<cartCount();k++){
+      c.strokeStyle=KIND_COLORS[kind][k];c.fillStyle=KIND_COLORS[kind][k];c.lineWidth=2;
+      // 約10px間隔になるよう、点と点の間は補間して矢印を描く
+      var interval=Math.max(0.005,(tmax-tmin)*10/Math.max(100,W));
+      var vals=s[k][kind];
+      var tEnd=cut===undefined?tmax:Math.min(cut,tmax);
+      for(var at=tmin;at<=tEnd+1e-9;at+=interval){
+        var j=0;
+        while(j<data.length-1&&data[j+1].t<at)j++;
+        var val=vals[j];
+        if(j<data.length-1&&data[j+1].t>data[j].t){
+          var f=(at-data[j].t)/(data[j+1].t-data[j].t);
+          if(f>0&&f<1)val=vals[j]+(vals[j+1]-vals[j])*f;
+        }
+        var px=X(at),py=Y[kind](val);
+        if(Math.abs(py-midY)<6)continue;  // 軸に近い点だけ飛ばし、残りの矢印と後続描画を続ける
+        c.beginPath();c.moveTo(px,midY);c.lineTo(px,py);c.stroke();
+        var dir=py<midY?1:-1;
+        c.beginPath();
+        c.moveTo(px-5,py+dir*9);c.lineTo(px,py);c.lineTo(px+5,py+dir*9);
+        c.closePath();c.fill();
+      }
+      c.lineWidth=1;
+    }
+  });
+  if(displayed.has('x')){
+    for(var k2=0;k2<cartCount();k2++){
+      var i=0;
+      data.forEach(function(d,j){if(cut===undefined||d.t<=cut)i=j;});
+      // 台車の位置とプロット中の点を破線でつなぐ
+      var px2=X(data[i].t),py2=Y.x(s[k2].x[i]);
+      c.strokeStyle=KIND_COLORS.x[k2];c.setLineDash([5,4]);c.beginPath();
+      c.moveTo(0,py2);c.lineTo(px2,py2);c.stroke();c.setLineDash([]);
+    }
+  }
+  var ly=38;
+  ['x','v','a'].forEach(function(kind){
+    if(!displayed.has(kind))return;
+    var arrowKind=(kind==='v'&&$('arrowV').checked)||(kind==='a'&&$('arrowA').checked);
+    for(var k=0;k<cartCount();k++){
+      var name=label[kind]+(twoCarts?(k+1):'');
+      if(arrowKind&&!curveShown){
+        c.fillStyle=KIND_COLORS[kind][k];c.font='bold 14px sans-serif';
+        c.fillText(name,12,ly);ly+=20;
+        continue;
+      }
+      c.strokeStyle=KIND_COLORS[kind][k];c.lineWidth=3;c.beginPath();
+      var i=0,started=false;
+      data.forEach(function(d,j){
+        if(cut!==undefined&&d.t>cut)return;
+        var px=X(d.t),py=Y[kind](s[k][kind][j]);
+        if(started)c.lineTo(px,py);else c.moveTo(px,py);
+        started=true;i=j;
+      });
+      c.stroke();c.lineWidth=1;
+      c.fillStyle=KIND_COLORS[kind][k];c.beginPath();
+      c.arc(X(data[i].t),Y[kind](s[k][kind][i]),5,0,7);c.fill();
+      c.font='bold 14px sans-serif';
+      c.fillText(name+'  '+s[k][kind][i].toFixed(2),12,ly);ly+=20;
+    }
+  });
+}
+/* ================= 平面上の運動の描画 ================= */
+function niceStep(span,maxTicks){
+  var steps=[0.01,0.02,0.05,0.1,0.2,0.25,0.5,1,2,5,10,20];
+  for(var i=0;i<steps.length;i++)if(span/steps[i]<=Math.max(2,maxTicks))return steps[i];
+  return 20;
+}
+function fmtTick(v,step){
+  if(Math.abs(v)<1e-9)v=0;
+  var dec=step>=1?0:(step===0.25?2:(step>=0.1?1:2));
+  return v.toFixed(dec);
+}
+function timeStepFor(span,width){
+  var maxTicks=Math.max(3,Math.floor(width/58));
+  var steps=[0.1,0.2,0.5,1,2,5,10,30,60];
+  for(var i=0;i<steps.length;i++)if(span/steps[i]<=maxTicks)return steps[i];
+  return 60;
+}
+function planeRange(){
+  var xMin=0,yMin=0,xMax=1,yMax=0.6;
+  var f=planeField();
+  var useField=!!f&&(phase!=='done'||dataSource==='measure');
+  if(useField){xMax=f.xMax;yMax=f.yMax;}
+  var minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,found=false;
+  data.forEach(function(d){
+    // 表示中の台車だけを表示範囲に入れる（1台モードで2台目のデータに引っ張られない）
+    for(var k=0;k<cartCount();k++){
+      var px=k===0?d.x1:d.x2,py=k===0?d.y1:d.y2;
+      if(px==null||py==null)continue;
+      found=true;
+      minX=Math.min(minX,px);maxX=Math.max(maxX,px);
+      minY=Math.min(minY,py);maxY=Math.max(maxY,py);
+    }
+  });
+  if(found){
+    var padX=Math.max(0.05,(maxX-minX)*0.08),padY=Math.max(0.05,(maxY-minY)*0.08);
+    if(minX-padX<xMin)xMin=minX-padX;
+    if(minY-padY<yMin)yMin=minY-padY;
+    if(useField){
+      if(maxX+padX>xMax)xMax=maxX+padX;
+      if(maxY+padY>yMax)yMax=maxY+padY;
+    }else{
+      xMax=Math.max(xMin+0.2,maxX+padX);
+      yMax=Math.max(yMin+0.15,maxY+padY);
+    }
+  }
+  var vh=visibleHeightRaw();
+  if(vh!==null)yMax=Math.max(yMax,vh);  // 可視範囲の上端（y下向きの原点）まで含める
+  if(xMax-xMin<0.2)xMax=xMin+0.2;
+  if(yMax-yMin<0.15)yMax=yMin+0.15;
+  return{xMin:xMin,xMax:xMax,yMin:yMin,yMax:yMax};
+}
+// 再生位置 t での位置（前後の点で補間）
+function planePosAt(k,t){
+  var kx=k===0?'x1':'x2',ky=k===0?'y1':'y2';
+  var prev=null;
+  for(var i=0;i<data.length;i++){
+    var d=data[i];
+    if(d[kx]==null||d[ky]==null)continue;
+    if(d.t>=t){
+      if(!prev||d.t===prev.t)return{x:d[kx],y:d[ky]};
+      var f=(t-prev.t)/(d.t-prev.t);
+      if(f<0)f=0;if(f>1)f=1;
+      return{x:prev[kx]+(d[kx]-prev[kx])*f,y:prev[ky]+(d[ky]-prev[ky])*f};
+    }
+    prev=d;
+  }
+  return prev?{x:prev[kx],y:prev[ky]}:null;
+}
+function seriesValueAt(vals,t){
+  if(!data.length||!vals.length)return 0;
+  if(t<=data[0].t)return vals[0];
+  for(var i=1;i<data.length;i++){
+    if(data[i].t>=t){
+      var f=(t-data[i-1].t)/Math.max(0.001,data[i].t-data[i-1].t);
+      return vals[i-1]+(vals[i]-vals[i-1])*Math.min(1,Math.max(0,f));
+    }
+  }
+  return vals[vals.length-1];
+}
+function drawPlaneXY(cut){
+  var cv=$('graphPlane'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
+  c.clearRect(0,0,W,H);
+  if(W<80||H<80)return;
+  var showTime=phase==='done';
+  var left=48,right=18,top=30,bottom=(showTime?92:34)+24*cartCount();
+  var plotW=Math.max(60,W-left-right),plotH=Math.max(60,H-top-bottom);
+  var plotBottom=top+plotH;
+  var r=planeRange();
+  /* x-y面ではx軸の向きの変更は反映せず、常にx右向き・yは向き設定どおり。
+     表示座標 u=横方向（x）、v=縦方向（上向きが正でy）。
+     y軸下向きでは矢印の向きとyの表示値（可視範囲の高さ-y）が変わるが、
+     点の位置そのものは動かない */
+  var Hgt=visibleHeight();
+  function U(px,py){return px;}
+  function V(px,py){return py;}
+  var uMin=r.xMin, uMax=r.xMax;
+  var vMin=r.yMin,  vMax=r.yMax;
+  // 縦横同じ縮尺で描き、余る方向は目盛りの範囲を広げて埋める
+  var scale=Math.min(plotW/(uMax-uMin),plotH/(vMax-vMin));
+  uMax=uMin+plotW/scale;vMax=vMin+plotH/scale;
+  function X(u){return left+(u-uMin)*scale;}
+  function Y(v){return plotBottom-(v-vMin)*scale;}
+  // 目盛りは表示座標の値（y下向きでは「可視範囲の高さ - y上向き」）で刻む。
+  // 表示値dから画面座標u/vへの変換（点の位置そのものは軸の向きで動かない）
+  function uOfDisp(d){return d;}                                // 横: x（常に右向き）
+  function vOfDisp(d){return yAxisDown?Hgt-d:d;}                // 縦: y（下向きでは上端が原点）
+  function hDisp(u){return u;}
+  function vDisp(v){return yAxisDown?Hgt-v:v;}
+  c.fillStyle='#222';c.font='bold 15px sans-serif';c.textAlign='left';
+  c.fillText('x-y面',left,20);
+  // 格子と目盛り
+  c.font='12px sans-serif';
+  var uStep=niceStep(uMax-uMin,plotW/72);
+  var hdMin=Math.min(hDisp(uMin),hDisp(uMax)),hdMax=Math.max(hDisp(uMin),hDisp(uMax));
+  for(var hd=Math.ceil(hdMin/uStep)*uStep;hd<=hdMax+1e-9;hd+=uStep){
+    var gx=X(uOfDisp(hd));
+    if(gx<left-1||gx>left+plotW+1)continue;
+    c.strokeStyle=Math.abs(hd)<1e-9?'#bbb':'#e5e5e5';
+    c.beginPath();c.moveTo(gx,top);c.lineTo(gx,plotBottom);c.stroke();
+    c.fillStyle='#666';c.textAlign='center';
+    c.fillText(fmtTick(hd,uStep),Math.min(Math.max(gx,left),W-right),plotBottom+16);
+  }
+  var vStep=niceStep(vMax-vMin,plotH/56);
+  var vdMin=Math.min(vDisp(vMin),vDisp(vMax)),vdMax=Math.max(vDisp(vMin),vDisp(vMax));
+  for(var vd=Math.ceil(vdMin/vStep)*vStep;vd<=vdMax+1e-9;vd+=vStep){
+    var gy=Y(vOfDisp(vd));
+    if(gy<top-1||gy>plotBottom+1)continue;
+    c.strokeStyle=Math.abs(vd)<1e-9?'#bbb':'#e5e5e5';
+    c.beginPath();c.moveTo(left,gy);c.lineTo(left+plotW,gy);c.stroke();
+    c.fillStyle='#666';c.textAlign='right';
+    c.fillText(fmtTick(vd,vStep),left-6,gy+4);
+  }
+  // 軸（表示座標0の線。y下向きでは原点が可視範囲の上端に来る）
+  function clampY(y){return Math.min(Math.max(y,top),plotBottom);}
+  function clampX(x){return Math.min(Math.max(x,left),left+plotW);}
+  var horizAxisY=clampY(Y(vOfDisp(0)));  // 横方向の軸の画面位置
+  var vertAxisX=clampX(X(uOfDisp(0)));   // 縦方向の軸の画面位置
+  c.strokeStyle='#444';c.fillStyle='#444';c.lineWidth=2;
+  c.beginPath();
+  c.moveTo(left,horizAxisY);c.lineTo(left+plotW,horizAxisY);
+  c.moveTo(vertAxisX,plotBottom);c.lineTo(vertAxisX,top);
+  c.stroke();
+  function arrowHead(tipX,tipY,dirX,dirY){
+    // dirは画面座標での向き（右=1,0 左=-1,0 上=0,-1 下=0,1）
+    c.beginPath();
+    c.moveTo(tipX,tipY);
+    c.lineTo(tipX-dirX*11-dirY*5,tipY-dirY*11-dirX*5);
+    c.lineTo(tipX-dirX*11+dirY*5,tipY-dirY*11+dirX*5);
+    c.closePath();c.fill();
+  }
+  c.font='bold 13px sans-serif';
+  // x軸: 横軸・右向き（y下向きでは上辺を通る）
+  arrowHead(left+plotW,horizAxisY,1,0);
+  c.textAlign='right';
+  c.fillText('x [m]',left+plotW,yAxisDown?horizAxisY+16:horizAxisY-9);
+  // y軸: 縦軸・上向き／下向き
+  if(yAxisDown){
+    arrowHead(vertAxisX,plotBottom,0,1);
+    c.textAlign='left';
+    c.fillText('y [m]',vertAxisX+9,plotBottom-9);
+  }else{
+    arrowHead(vertAxisX,top,0,-1);
+    c.textAlign='left';
+    c.fillText('y [m]',vertAxisX+9,top+15);
+  }
+  c.lineWidth=1;
+  // 軌跡の点（プロットした点は消さない）
+  var cutT=cut===undefined?Infinity:cut;
+  var positions=[];
+  for(var k=0;k<cartCount();k++){
+    var kx=k===0?'x1':'x2',ky=k===0?'y1':'y2';
+    c.strokeStyle=CART_COLORS[k];c.globalAlpha=0.5;c.lineWidth=2;c.beginPath();
+    var started=false;
+    data.forEach(function(d){
+      if(d.t>cutT||d[kx]==null||d[ky]==null){started=false;return;}
+      if(started)c.lineTo(X(U(d[kx],d[ky])),Y(V(d[kx],d[ky])));
+      else c.moveTo(X(U(d[kx],d[ky])),Y(V(d[kx],d[ky])));
+      started=true;
+    });
+    c.stroke();c.globalAlpha=1;c.lineWidth=1;
+    c.fillStyle=CART_COLORS[k];
+    data.forEach(function(d){
+      if(d.t>cutT||d[kx]==null||d[ky]==null)return;
+      c.beginPath();c.arc(X(U(d[kx],d[ky])),Y(V(d[kx],d[ky])),2.6,0,7);c.fill();
+    });
+    var pos=phase==='done'?planePosAt(k,cut===undefined?elapsed:cut):liveXY(k);
+    positions.push(pos);
+    if(pos){
+      var px=X(U(pos.x,pos.y)),py=Y(V(pos.x,pos.y));
+      c.strokeStyle=CART_COLORS[k];c.globalAlpha=0.55;c.setLineDash([4,4]);
+      c.beginPath();
+      c.moveTo(px,py);c.lineTo(px,horizAxisY);
+      c.moveTo(px,py);c.lineTo(vertAxisX,py);
+      c.stroke();c.setLineDash([]);c.globalAlpha=1;
+      c.fillStyle=CART_COLORS[k];c.strokeStyle='#fff';c.lineWidth=2;
+      c.beginPath();c.arc(px,py,6.5,0,7);c.fill();c.stroke();c.lineWidth=1;
+    }
+  }
+  // 現在位置の表示（横向きx-tグラフと同じくグラフの下・左寄せ。
+  // xの目盛り値の段の下に、台車の色の太字で出す。
+  // y下向きでは可視範囲の上端を原点とした値）
+  c.font='bold 12.5px sans-serif';c.textAlign='left';
+  positions.forEach(function(pos,k){
+    c.fillStyle=CART_COLORS[k];
+    c.fillText('台車'+(k+1)+(pos?'　x='+pos.x.toFixed(3)+' m, y='+yDisplay(pos.y).toFixed(3)+' m':'　—'),
+      left,plotBottom+38+k*20);
+  });
+  if(!data.length&&phase!=='done'){
+    c.font='15px sans-serif';c.textAlign='left';
+    if(measuring&&!positions[0]){
+      c.fillStyle='#c33';
+      c.fillText(stream?'シールが見えていません':'カメラが起動していません',left+10,top+42);
+    }else if(!measuring){
+      c.fillStyle='#666';
+      c.fillText('測定開始を押すと、ここに点が打たれていきます',left+10,top+42);
+    }
+  }
+  // x-y面の下の時刻の直線（目盛り付き）
+  if(showTime){
+    var tEnd=Math.max(elapsed,measureDuration||0,0.1);
+    var tNow=Math.min(cut===undefined?elapsed:cut,tEnd);
+    var ax0=left,ax1=left+plotW,axisLineY=H-36;
+    function TX(t){return ax0+(t/tEnd)*(ax1-ax0);}
+    c.fillStyle='#222';c.font='bold 13px sans-serif';c.textAlign='left';
+    c.fillText('時刻 t [s]',ax0,H-58);
+    c.textAlign='right';
+    c.fillText('t = '+tNow.toFixed(1)+' s',ax1,H-58);
+    c.strokeStyle='#444';c.lineWidth=2;c.beginPath();
+    c.moveTo(ax0,axisLineY);c.lineTo(ax1,axisLineY);c.stroke();c.lineWidth=1;
+    c.strokeStyle='#2563eb';c.lineWidth=4;c.beginPath();
+    c.moveTo(ax0,axisLineY);c.lineTo(TX(tNow),axisLineY);c.stroke();c.lineWidth=1;
+    var tStep=timeStepFor(tEnd,plotW);
+    c.font='12px sans-serif';c.fillStyle='#666';
+    for(var tt=0;tt<=tEnd+1e-9;tt+=tStep){
+      var tx=TX(tt);
+      c.strokeStyle='#888';c.beginPath();
+      c.moveTo(tx,axisLineY);c.lineTo(tx,axisLineY+6);c.stroke();
+      c.textAlign='center';
+      c.fillText(fmtTick(tt,tStep),Math.min(Math.max(tx,ax0+8),ax1-8),axisLineY+20);
+    }
+    c.fillStyle='#222';c.strokeStyle='#fff';c.lineWidth=2;
+    c.beginPath();c.arc(TX(tNow),axisLineY,6.5,0,7);c.fill();c.stroke();c.lineWidth=1;
+  }
+}
+/* 変位－時間グラフの現在の点に描く速度・力ベクトル（成分ごと）。
+   Motion Analyzerと同様に色分けする: 速度は黄系（2台目は紫）の細い矢印、
+   力（加速度）は白抜き矢印で輪郭が緑系（2台目は青緑）。力の先端は点に接する。
+   orientは成分の正の向きの画面上の方向:
+     'up'    正=上（x上向きのx-t／y上向きのy-t）。速度は点の右側
+     'down'  正=下（y下向き・原点左上のy-t）。速度は点の右側
+     'right' 正=右（x右向き＝横向きx-t）。速度は点の下側
+     （上向きの形を時計回りに90度回転させた配置）
+   長さはv-t／a-t倍率で決まる。描画は毎フレーム消して描き直すので、
+   前の点の矢印は残らない。 */
+function drawDispArrows(c,px,py,vVal,aVal,k,ox,panelW,plotBottom,orient,plotTop){
+  if(phase!=='done')return;
+  var ux,uy,perpx,perpy,offx,offy;
+  if(orient==='right'){ux=1;uy=0;perpx=0;perpy=1;offx=0;offy=11;}
+  else if(orient==='down'){ux=0;uy=1;perpx=1;perpy=0;offx=11;offy=0;}
+  else{ux=0;uy=-1;perpx=1;perpy=0;offx=11;offy=0;}
+  c.save();
+  var clipTop=plotTop===undefined?42:plotTop;
+  c.beginPath();c.rect(ox+1,clipTop,panelW-2,Math.max(10,plotBottom-clipTop));c.clip();
+  if($('dispVecA').checked){
+    var magA=parseFloat($('magA').value)||20;
+    var L2=aVal*magA*5;  // a-tグラフの矢印と同じ長さ（符号付き）
+    if(Math.abs(L2)>=10){
+      var hw=6,head=14;
+      // 先端は点に接し、尾は加速度の向きと反対側（後ろから押す形）
+      var tailX=px-ux*L2,tailY=py-uy*L2;
+      var baseX=px-ux*head*(L2>0?1:-1),baseY=py-uy*head*(L2>0?1:-1);
+      // L2が負のとき矢印の向き自体が反転するので、頭の付け根も反対側になる
+      c.fillStyle='#fff';c.strokeStyle=KIND_COLORS.a[k];c.lineWidth=2.5;
+      c.beginPath();
+      c.moveTo(tailX-perpx*hw,tailY-perpy*hw);
+      c.lineTo(baseX-perpx*hw,baseY-perpy*hw);
+      c.lineTo(baseX-perpx*(hw+6),baseY-perpy*(hw+6));
+      c.lineTo(px,py);
+      c.lineTo(baseX+perpx*(hw+6),baseY+perpy*(hw+6));
+      c.lineTo(baseX+perpx*hw,baseY+perpy*hw);
+      c.lineTo(tailX+perpx*hw,tailY+perpy*hw);
+      c.closePath();c.fill();c.stroke();c.lineWidth=1;
+    }
+  }
+  if($('dispVecV').checked){
+    var magV=parseFloat($('magV').value)||10;
+    var L=vVal*magV*10;  // v-tグラフの矢印と同じ長さ（符号付き）
+    if(Math.abs(L)>=6){
+      var sx=px+offx,sy=py+offy;
+      if(orient!=='right')sx=Math.min(sx,ox+panelW-8);
+      var endX=sx+ux*L,endY=sy+uy*L;
+      var sgn=L>0?1:-1;
+      c.strokeStyle=KIND_COLORS.v[k];c.lineWidth=3;c.beginPath();
+      c.moveTo(sx,sy);c.lineTo(endX,endY);
+      c.moveTo(endX-ux*9*sgn-perpx*5,endY-uy*9*sgn-perpy*5);
+      c.lineTo(endX,endY);
+      c.lineTo(endX-ux*9*sgn+perpx*5,endY-uy*9*sgn+perpy*5);
+      c.stroke();c.lineWidth=1;
+    }
+  }
+  c.restore();
+}
+/* x軸が右向きのときのx-tグラフ。
+   x上向きのx-tグラフ（横軸t・縦軸x）を時計回りに90度回転させた形で、
+   以前の横向きx-tグラフと同じく横軸がx（右向き）、縦軸が時刻t（下向き）。
+   台車の位置の真下に同じ瞬間の点が打たれる向きになる。 */
+function drawDispXTRotated(c,comp,series,cutT,tmax,ox,panelW,H){
+  var left=38,right=10,top=64,bottom=30;  // 上の余白はx軸のすぐ上に目盛り値を置くため
+  var plotW=Math.max(40,panelW-left-right),plotH=Math.max(60,H-top-bottom);
+  var plotBottom=top+plotH;
+  var r=planeRange();
+  var xMin=r.xMin,xMax=r.xMax;
+  if(series)series.forEach(function(sr){
+    sr.x.forEach(function(v){xMin=Math.min(xMin,v);xMax=Math.max(xMax,v);});
+  });
+  if(xMax-xMin<0.2)xMax=xMin+0.2;
+  function X(v){return ox+left+(v-xMin)/(xMax-xMin)*plotW;}
+  function Y(t){return top+(t/tmax)*plotH;}
+  c.fillStyle='#222';c.font='bold 15px sans-serif';c.textAlign='left';
+  if(c.measureText(comp.title).width>panelW-left-4)c.font='bold 12.5px sans-serif';
+  c.fillText(comp.title,ox+left,20);
+  // 格子と目盛り（xの目盛り値はx軸のすぐ上、tは左）
+  c.font='12px sans-serif';
+  var xStep=niceStep(xMax-xMin,plotW/72);
+  for(var xv=Math.ceil(xMin/xStep)*xStep;xv<=xMax+1e-9;xv+=xStep){
+    var gx=X(xv);
+    c.strokeStyle=Math.abs(xv)<1e-9?'#bbb':'#e5e5e5';
+    c.beginPath();c.moveTo(gx,top);c.lineTo(gx,plotBottom);c.stroke();
+    c.fillStyle='#666';c.textAlign='center';
+    c.fillText(fmtTick(xv,xStep),Math.min(Math.max(gx,ox+left+8),ox+left+plotW-52),top-7);
+  }
+  var tStep=timeStepFor(tmax,plotH);
+  for(var tt=0;tt<=tmax+1e-9;tt+=tStep){
+    var gy=Y(tt);
+    c.strokeStyle='#e5e5e5';
+    c.beginPath();c.moveTo(ox+left,gy);c.lineTo(ox+left+plotW,gy);c.stroke();
+    c.fillStyle='#666';c.textAlign='right';
+    c.fillText(fmtTick(tt,tStep),ox+left-5,gy+4);
+  }
+  // 軸: 横軸x（右向き、t=0の上辺）と縦軸t（下向き、x=0の位置）
+  var axisX=(0>=xMin&&0<=xMax)?X(0):ox+left;
+  c.strokeStyle='#444';c.fillStyle='#444';c.lineWidth=2;c.beginPath();
+  c.moveTo(ox+left,top);c.lineTo(ox+left+plotW,top);
+  c.moveTo(axisX,top);c.lineTo(axisX,plotBottom);
+  c.stroke();
+  c.beginPath();  // x軸の矢印（右向き）
+  c.moveTo(ox+left+plotW,top);
+  c.lineTo(ox+left+plotW-11,top-5);c.lineTo(ox+left+plotW-11,top+5);
+  c.closePath();c.fill();
+  c.beginPath();  // t軸の矢印（下向き）
+  c.moveTo(axisX,plotBottom);
+  c.lineTo(axisX-5,plotBottom-11);c.lineTo(axisX+5,plotBottom-11);
+  c.closePath();c.fill();
+  c.lineWidth=1;
+  c.fillStyle='#444';
+  c.font='bold 12px sans-serif';c.textAlign='right';
+  c.fillText('x [m]',ox+left+plotW,top-7);  // 他のグラフと同じく横軸のすぐ上
+  c.textAlign='left';
+  c.fillText('t [s]',axisX+7,plotBottom-9);
+  if(!series){
+    c.fillStyle='#666';c.font='14px sans-serif';
+    c.fillText('データがありません',ox+left+8,top+36);
+    return;
+  }
+  // 曲線
+  for(var k=0;k<cartCount();k++){
+    var vals0=series[k].x;
+    c.strokeStyle=KIND_COLORS.x[k];c.lineWidth=3;c.beginPath();
+    var started=false;
+    data.forEach(function(d,j){
+      if(d.t>cutT)return;
+      var px=X(vals0[j]),py=Y(d.t);
+      if(started)c.lineTo(px,py);else c.moveTo(px,py);
+      started=true;
+    });
+    c.stroke();c.lineWidth=1;
+  }
+  // 現在点・現在値と、横向きの速度・力ベクトル
+  var valX=ox+left;
+  for(var k2=0;k2<cartCount();k2++){
+    var nowVal=seriesValueAt(series[k2].x,cutT);
+    var curX=X(nowVal),curY=Y(Math.min(cutT,tmax));
+    if($('dispVecV').checked||$('dispVecA').checked){
+      drawDispArrows(c,curX,curY,
+        seriesValueAt(series[k2].v,cutT),
+        seriesValueAt(series[k2].a,cutT),
+        k2,ox,panelW,plotBottom,'right',top);
+    }
+    c.fillStyle=KIND_COLORS.x[k2];
+    c.beginPath();c.arc(curX,curY,5,0,7);c.fill();
+    c.font='bold 12.5px sans-serif';c.textAlign='left';
+    var text='x'+(twoCarts?(k2+1):'')+'='+nowVal.toFixed(2)+' m';
+    c.fillText(text,valX,plotBottom+19);  // 現在値は目盛りと重ならないようグラフの下に
+    valX+=c.measureText(text).width+12;
+  }
+}
+function drawPlanePair(kind,cut){
+  var cv=$('graphPlane'),c=cv.getContext('2d'),W=cv.width,H=cv.height;
+  c.clearRect(0,0,W,H);
+  if(W<80||H<80)return;
+  // y下向きではvy・ayの符号を反転して表示する。ただしy-tグラフだけは
+  // 形を変えず、原点を左下から左上に移した座標
+  // （y = 可視範囲の高さ - y上向き）で描く。
+  // x右向きではx-tグラフを時計回りに90度回転させた横向きx-tにする。
+  var sg=ySign(),Hgt=visibleHeight();
+  var yNote=yAxisDown?'（y軸下向き）':'';  // x軸の向きはvx-t・ax-tに影響しないので表示しない
+  var comps=kind==='disp'
+    ?[{key:'x',title:xAxisUp?'x-tグラフ':'横向きx-tグラフ',label:'x',unit:'m',color:'x',sign:1,vKey:'v',aKey:'a',
+       rotated:!xAxisUp,orient:xAxisUp?'up':'right'},
+      {key:'y',title:'y-tグラフ'+(yAxisDown?'（y軸下向き）':''),label:'y',unit:'m',color:'x',sign:1,vKey:'vy',aKey:'ay',
+       originTop:yAxisDown,orient:yAxisDown?'down':'up'}]
+    :kind==='vel'
+    ?[{key:'v',title:'vx-tグラフ',label:'vx',unit:'m/s',color:'v',sign:1},
+      {key:'vy',title:'vy-tグラフ'+yNote,label:'vy',unit:'m/s',color:'v',sign:sg}]
+    :[{key:'a',title:'ax-tグラフ',label:'ax',unit:'m/s²',color:'a',sign:1},
+      {key:'ay',title:'ay-tグラフ'+yNote,label:'ay',unit:'m/s²',color:'a',sign:sg}];
+  var series=data.length?computeSeries():null;
+  var cutT=cut===undefined?elapsed:cut;
+  var tmax=measureDuration||Math.max(1,elapsed);
+  var gap=16,panelW=(W-gap)/2;
+  comps.forEach(function(comp,idx){
+    var ox=idx*(panelW+gap);
+    if(comp.rotated){drawDispXTRotated(c,comp,series,cutT,tmax,ox,panelW,H);return;}
+    // 変位グラフは上の余白を広く取り、横軸（t軸）が上辺に来るy軸下向きでも
+    // 目盛り値を軸のすぐ上に置けるようにする（軸を切り替えても縮尺は同じ）
+    var left=38,right=10,top=kind==='disp'?64:46,bottom=30;  // 下の余白は現在値をグラフの下に出すため
+    var plotW=Math.max(40,panelW-left-right),plotH=Math.max(60,H-top-bottom);
+    var plotBottom=top+plotH;
+    function X(t){return ox+left+(t/tmax)*plotW;}
+    var yMin,yMax;
+    if(kind==='disp'&&comp.key==='y'){
+      // 上端を可視範囲の高さにそろえる。y軸の向きを切り替えても
+      // 範囲・縮尺・曲線の位置は変わらず、目盛りと現在値だけが
+      // 「可視範囲の高さ - y上向き」の座標になる
+      var dMin=0,dMax=Hgt;
+      if(series)series.forEach(function(sr){
+        sr.y.forEach(function(v){dMin=Math.min(dMin,v);dMax=Math.max(dMax,v);});
+      });
+      var padY=Math.max(0.03,(dMax-dMin)*0.1);
+      yMin=dMin<0?dMin-padY:0;
+      yMax=dMax>Hgt?dMax+padY:Hgt;
+      if(yMax-yMin<0.2)yMax=yMin+0.2;
+    }else if(kind==='disp'){
+      yMin=0;yMax=0.2;
+      if(series)series.forEach(function(sr){
+        sr[comp.key].forEach(function(v){
+          v*=comp.sign;
+          yMin=Math.min(yMin,v);yMax=Math.max(yMax,v);
+        });
+      });
+      var pad=Math.max(0.03,(yMax-yMin)*0.1);
+      yMin-=pad;yMax+=pad;
+      if(yMax-yMin<0.2)yMax=yMin+0.2;
+    }else{
+      var mag=parseFloat($(kind==='vel'?'magV':'magA').value)||(kind==='vel'?10:20);
+      var half=(plotH/2)/(kind==='vel'?mag*10:mag*5);
+      yMin=-half;yMax=half;
+    }
+    function Y(v){return top+(yMax-v)/(yMax-yMin)*plotH;}
+    // 横軸（t軸）の画面位置。y軸下向きのy-tでは表示座標0、すなわち
+    // y上向きで可視範囲の高さの位置（通常は上辺）を通る
+    var zeroY=comp.originTop
+      ?Math.min(Math.max(Y(Hgt),top),plotBottom)
+      :((0>=yMin&&0<=yMax)?Y(0):plotBottom);
+    c.fillStyle='#222';c.font='bold 15px sans-serif';c.textAlign='left';
+    if(c.measureText(comp.title).width>panelW-left-4)c.font='bold 12.5px sans-serif';
+    c.fillText(comp.title,ox+left,20);
+    // 格子と目盛り
+    c.font='12px sans-serif';
+    var vStep=niceStep(yMax-yMin,plotH/56);
+    if(comp.originTop){
+      // 目盛りは表示座標（上端0から下向きに増える値）で刻む
+      for(var dv=0;Hgt-dv>=yMin-1e-9;dv+=vStep){
+        var gy2=Y(Hgt-dv);
+        c.strokeStyle=Math.abs(dv)<1e-9?'#bbb':'#e5e5e5';
+        c.beginPath();c.moveTo(ox+left,gy2);c.lineTo(ox+left+plotW,gy2);c.stroke();
+        c.fillStyle='#666';c.textAlign='right';
+        c.fillText(fmtTick(dv,vStep),ox+left-5,gy2+4);
+      }
+    }else{
+      for(var vv=Math.ceil(yMin/vStep)*vStep;vv<=yMax+1e-9;vv+=vStep){
+        var gy=Y(vv);
+        c.strokeStyle=Math.abs(vv)<1e-9?'#bbb':'#e5e5e5';
+        c.beginPath();c.moveTo(ox+left,gy);c.lineTo(ox+left+plotW,gy);c.stroke();
+        c.fillStyle='#666';c.textAlign='right';
+        c.fillText(fmtTick(vv,vStep),ox+left-5,gy+4);
+      }
+    }
+    var tStep=timeStepFor(tmax,plotW);
+    for(var tt=0;tt<=tmax+1e-9;tt+=tStep){
+      var gx=X(tt);
+      c.strokeStyle='#e5e5e5';
+      c.beginPath();c.moveTo(gx,top);c.lineTo(gx,plotBottom);c.stroke();
+    }
+    // 時刻の目盛り値は横軸のすぐそばに置く:
+    // 変位グラフは軸のすぐ上、速度・加速度グラフは軸のすぐ下（t [s]も同じ段）
+    function drawTTicks(){
+      var baseY=kind==='disp'?zeroY-6:zeroY+16;
+      c.font='12px sans-serif';c.textAlign='center';
+      for(var t2=0;t2<=tmax+1e-9;t2+=tStep){
+        var tx=Math.min(Math.max(X(t2),ox+left+8),ox+left+plotW-52);
+        c.strokeStyle='rgba(255,255,255,.85)';c.lineWidth=3;
+        c.strokeText(fmtTick(t2,tStep),tx,baseY);
+        c.fillStyle='#555';
+        c.fillText(fmtTick(t2,tStep),tx,baseY);
+      }
+      c.lineWidth=1;
+      c.font='bold 12px sans-serif';c.textAlign='right';
+      c.strokeStyle='rgba(255,255,255,.85)';c.lineWidth=3;
+      c.strokeText('t [s]',ox+left+plotW,baseY);
+      c.fillStyle='#444';
+      c.fillText('t [s]',ox+left+plotW,baseY);
+      c.lineWidth=1;
+    }
+    // 軸（原点左上のy-tではt軸が上辺を通り、y軸の矢印は下向き）
+    c.strokeStyle='#444';c.fillStyle='#444';c.lineWidth=2;c.beginPath();
+    c.moveTo(ox+left,top);c.lineTo(ox+left,plotBottom);
+    c.moveTo(ox+left,zeroY);c.lineTo(ox+left+plotW,zeroY);
+    c.stroke();
+    if(comp.originTop){
+      c.beginPath();  // y軸の矢印（下向き）
+      c.moveTo(ox+left,plotBottom);
+      c.lineTo(ox+left-5,plotBottom-11);c.lineTo(ox+left+5,plotBottom-11);
+      c.closePath();c.fill();
+      c.beginPath();  // t軸の矢印（右向き）
+      c.moveTo(ox+left+plotW,zeroY);
+      c.lineTo(ox+left+plotW-11,zeroY-5);c.lineTo(ox+left+plotW-11,zeroY+5);
+      c.closePath();c.fill();
+    }
+    c.lineWidth=1;
+    c.font='bold 12px sans-serif';
+    c.textAlign='left';
+    if(comp.originTop)c.fillText(comp.label+' ['+comp.unit+']',ox+left+7,plotBottom-9);
+    else c.fillText(comp.label+' ['+comp.unit+']',ox+left+6,top+15);
+    if(!series){
+      drawTTicks();
+      c.fillStyle='#666';c.font='14px sans-serif';c.textAlign='left';
+      c.fillText('データがありません',ox+left+8,top+36);
+      return;
+    }
+    // 曲線（先に全部描き、ベクトルと現在点はその上に描く）
+    for(var k=0;k<cartCount();k++){
+      var vals0=series[k][comp.key];
+      c.strokeStyle=KIND_COLORS[comp.color][k];c.lineWidth=3;c.beginPath();
+      var started=false;
+      data.forEach(function(d,j){
+        if(d.t>cutT)return;
+        var px=X(d.t),py=Y(vals0[j]*comp.sign);
+        if(started)c.lineTo(px,py);else c.moveTo(px,py);
+        started=true;
+      });
+      c.stroke();c.lineWidth=1;
+    }
+    drawTTicks();
+    // 現在点・現在値。変位グラフではチェックに応じて速度・力ベクトルも描く
+    var valX=ox+left;
+    for(var k2=0;k2<cartCount();k2++){
+      var vals=series[k2][comp.key];
+      var rawVal=seriesValueAt(vals,cutT);
+      // 原点左上のy-tでは、現在値は可視範囲の上端（原点）からの距離で示す。
+      // 曲線上の点の位置はy上向きのときと同じ
+      var nowVal=comp.originTop?Hgt-rawVal:rawVal*comp.sign;
+      var curX=X(Math.min(cutT,tmax)),curY=Y(comp.originTop?rawVal:nowVal);
+      if(kind==='disp'&&($('dispVecV').checked||$('dispVecA').checked)){
+        var compSign=comp.originTop?-1:comp.sign;
+        drawDispArrows(c,curX,curY,
+          seriesValueAt(series[k2][comp.vKey],cutT)*compSign,
+          seriesValueAt(series[k2][comp.aKey],cutT)*compSign,
+          k2,ox,panelW,plotBottom,comp.orient||'up',top);
+      }
+      c.fillStyle=KIND_COLORS[comp.color][k2];
+      c.beginPath();c.arc(curX,curY,5,0,7);c.fill();
+      c.font='bold 12.5px sans-serif';c.textAlign='left';
+      var text=comp.label+(twoCarts?(k2+1):'')+'='+nowVal.toFixed(2)+' '+comp.unit;
+      c.fillText(text,valX,plotBottom+19);  // 横向きx-tグラフと同じくグラフの下に
+      valX+=c.measureText(text).width+12;
+    }
+  });
+}
+function drawPlane(cut){
+  if(planeView==='xy'){drawPlaneXY(cut);return;}
+  if(planeView==='disp'||planeView==='vel'||planeView==='acc'){
+    drawPlanePair(planeView,cut);return;
+  }
+  var cv=$('graphPlane'),c=cv.getContext('2d');
+  c.clearRect(0,0,cv.width,cv.height);
+  c.fillStyle='#666';c.font='15px sans-serif';c.textAlign='left';
+  c.fillText('グラフのボタンを押すと表示します',16,30);
+}
+function redraw(){
+  if($('measure').style.display==='none'||$('measure').style.display==='')return;
+  var inReplay=phase==='done'&&data.length;
+  var fracs=[];
+  for(var k=0;k<cartCount();k++){
+    fracs.push(inReplay?replayFrac(k):liveFrac(k));
+  }
+  var cut=inReplay?replayCut:undefined;
+  if(motionType==='plane'){drawPlane(cut);return;}
+  drawLane(fracs,mode==='normal');
+  if(mode==='yoko'){drawGraphYoko(cut);}
+  else{drawLaneV(fracs);drawGraphNormal(cut);}
+}
+
+/* ================= CSV出力・読み込み／デモデータ ================= */
+$('csv').addEventListener('click',function(){
+  if(!data.length)return;
+  var series=computeSeries();
+  function cell(v){return v==null||!isFinite(v)?'':v.toFixed(5);}
+  var lines=[];
+  if(motionType==='plane'&&twoCarts){
+    lines.push('t[s],x1[m],y1[m],vx1[m/s],vy1[m/s],ax1[m/s2],ay1[m/s2],x2[m],y2[m],vx2[m/s],vy2[m/s],ax2[m/s2],ay2[m/s2]');
+    data.forEach(function(d,i){
+      lines.push([d.t.toFixed(4),
+        cell(d.x1),cell(d.y1),series[0].v[i].toFixed(5),series[0].vy[i].toFixed(5),
+        series[0].a[i].toFixed(5),series[0].ay[i].toFixed(5),
+        cell(d.x2),cell(d.y2),series[1].v[i].toFixed(5),series[1].vy[i].toFixed(5),
+        series[1].a[i].toFixed(5),series[1].ay[i].toFixed(5)].join(','));
+    });
+  }else if(motionType==='plane'){
+    lines.push('t[s],x[m],y[m],vx[m/s],vy[m/s],ax[m/s2],ay[m/s2]');
+    data.forEach(function(d,i){
+      lines.push([d.t.toFixed(4),cell(d.x1),cell(d.y1),
+        series[0].v[i].toFixed(5),series[0].vy[i].toFixed(5),
+        series[0].a[i].toFixed(5),series[0].ay[i].toFixed(5)].join(','));
+    });
+  }else if(twoCarts){
+    lines.push('t[s],x1[m],v1[m/s],a1[m/s2],x2[m],v2[m/s],a2[m/s2]');
+    data.forEach(function(d,i){
+      lines.push([d.t.toFixed(4),cell(d.x1),series[0].v[i].toFixed(5),series[0].a[i].toFixed(5),
+                  cell(d.x2),series[1].v[i].toFixed(5),series[1].a[i].toFixed(5)].join(','));
+    });
+  }else{
+    lines.push('t[s],x[m],v[m/s],a[m/s2]');
+    data.forEach(function(d,i){
+      lines.push([d.t.toFixed(4),cell(d.x1),series[0].v[i].toFixed(5),series[0].a[i].toFixed(5)].join(','));
+    });
+  }
+  var blob=new Blob(['\ufeff'+lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
+  var a=document.createElement('a');
+  var d=new Date();
+  function p(n){return (n<10?'0':'')+n;}
+  a.href=URL.createObjectURL(blob);
+  a.download='color-tracking_'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+
+             '_'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+'.csv';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);
+});
+$('csvLoad').addEventListener('click',function(){$('csvFile').click();});
+$('csvFile').addEventListener('change',function(){
+  var f=this.files[0];
+  this.value='';
+  if(!f)return;
+  f.text().then(function(text){
+    var lines=text.replace(/^\ufeff/,'').trim().split(/\r?\n/).map(function(l){return l.trim();});
+    var head=lines[0].split(',').map(function(h){return h.trim();});
+    function idx(name){return head.findIndex(function(h){return h.indexOf(name)===0;});}
+    var it=idx('t');
+    var two=head.some(function(h){return h.indexOf('x2')===0;});
+    // y列があれば平面上の運動のCSV、なければ直線上の運動のCSV
+    var plane=head.some(function(h){return h.indexOf('y')===0;});
+    var ix1=two?idx('x1'):idx('x');
+    var ix2=two?idx('x2'):-1;
+    var iy1=plane?(two?idx('y1'):idx('y')):-1;
+    var iy2=plane&&two?idx('y2'):-1;
+    var rows=[];
+    for(var i=1;i<lines.length;i++){
+      var c=lines[i].split(',');
+      var t=parseFloat(c[it]);
+      if(!isFinite(t))continue;
+      function num(j){var v=j>=0?parseFloat(c[j]):NaN;return isFinite(v)?v:null;}
+      rows.push({t:t,x1:num(ix1),x2:two?num(ix2):null,
+                 y1:plane?num(iy1):null,y2:plane&&two?num(iy2):null});
+    }
+    if(!rows.length||it<0||ix1<0||(plane&&iy1<0)){
+      setStatus('CSVデータを読み込めませんでした。直線上の運動は t[s],x[m],v[m/s],a[m/s2]、平面上の運動は t[s],x[m],y[m],vx[m/s],vy[m/s],ax[m/s2],ay[m/s2]（2台はx1・y1・x2・y2）の形式のCSVを選んでください。','ng');
+      return;
+    }
+    rows.sort(function(a,b){return a.t-b.t;});
+    setMotionType(plane?'plane':'line');
+    setTwoCarts(two);
+    data=rows;elapsed=data[data.length-1].t;measureDuration=null;isDemo=false;dataSource='csv';fieldH=null;
+    replayCut=elapsed;replaying=false;updatePlayBtn();seriesCache=null;
+    displayed=new Set(['x']);
+    if(plane){planeView='xy';applyMotionLayout();}
+    else setModeYoko();
+    showMeasure();
+    setPhase('done');
+    $('csv').disabled=false;
+    autoMagnification();
+    $('measureInfo').textContent='CSVを読み込みました（'+(plane?'平面上の運動':'直線上の運動')+'、'+elapsed.toFixed(1)+' s、'+data.length+'点）グラフのボタンを押すとアニメーションで表示します';
+    resizeCanvases();redraw();
+  }).catch(function(){
+    setStatus('CSVデータを読み込めませんでした。','ng');
+  });
+});
+$('demoBtn').addEventListener('click',function(){
+  data=[];isDemo=true;dataSource='demo';
+  if(motionType==='plane'){
+    // 放物運動の模擬データ（ゆっくり見えるよう加速度は小さめに設定）
+    // 台車1: x = 0.08 + 0.48t、y = 0.08 + 1.10t - 0.45t^2（ay = -0.90 m/s^2）
+    // 台車2: 逆向きの水平投射 x = 1.30 - 0.42t、y = 0.78 - 0.12t^2
+    for(var i=0;i<=75;i++){
+      var t=i/30;
+      var jitter=Math.sin(t*4.8)*0.0005;
+      data.push({
+        t:t,
+        x1:0.08+0.48*t+jitter,
+        y1:0.08+1.10*t-0.45*t*t+jitter,
+        x2:1.30-0.42*t-jitter,
+        y2:0.78-0.12*t*t-jitter
+      });
+    }
+  }else{
+    // 台車1: x = 0.05 + 0.05t + 0.125t^2（等加速度 a=0.25 m/s^2）、台車2: 逆向きの運動
+    for(var i2=0;i2<=75;i2++){
+      var t2=i2/30;
+      var jitter2=Math.sin(t2*4.8)*0.0005;
+      data.push({
+        t:t2,
+        x1:0.05+0.05*t2+0.125*t2*t2+jitter2,
+        x2:0.95-0.30*t2+0.02*t2*t2-jitter2,
+        y1:null,y2:null
+      });
+    }
+  }
+  elapsed=data[data.length-1].t;measureDuration=null;
+  replayCut=elapsed;replaying=false;updatePlayBtn();seriesCache=null;
+  displayed=new Set(['x']);
+  if(motionType==='plane'){planeView='xy';applyMotionLayout();}
+  else setModeYoko();
+  showMeasure();
+  setPhase('done');
+  $('csv').disabled=false;
+  autoMagnification();
+  $('measureInfo').textContent='デモデータを表示しています（'+
+    (motionType==='plane'?'放物運動の模擬データ':'模擬データ')+'、'+
+    elapsed.toFixed(1)+' s、'+data.length+'点）グラフのボタンを押すとアニメーションで表示します';
+  resizeCanvases();redraw();
+});
+
+/* ================= メインループ ================= */
+function loop(now){
+  requestAnimationFrame(loop);
+  var dt=lastFrameT===null?0:(now-lastFrameT)/1000;
+  lastFrameT=now;
+  if(stream&&video.readyState>=2&&now-lastProcess>=30){
+    lastProcess=now;
+    trackFrame();
+    if(measuring)recordSample(now);
+  }
+  if($('prep').style.display!=='none'){
+    drawOverlay();
+    updateTrackStatus();
+  }
+  if($('measure').style.display==='block'){
+    if(replaying&&data.length){
+      replayCut+=dt*playSpeed;
+      if(replayCut>=elapsed){
+        replayCut=elapsed;replaying=false;updatePlayBtn();scheduleCurve();
+        $('measureInfo').textContent='';
+      }else{
+        $('measureInfo').textContent='再生中… '+replayCut.toFixed(1)+' / '+elapsed.toFixed(1)+' s';
+      }
+    }
+    redraw();
+  }
+}
+requestAnimationFrame(loop);
+
+/* ================= 初期化 ================= */
+updateCalibState();
+setTapMode('color1');
+updateTrackStatus();
+updateButtons();
+})();
+</script>
+</body>
+</html>
